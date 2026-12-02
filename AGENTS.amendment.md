@@ -29,4 +29,4 @@ Resume previously authorized work without requiring unnecessary user confirmatio
 Compaction should be an implementation detail, not a disruption to task continuity.
 
 Checkpoint location: `~/.local/state/opencode/memory/<project-id>/<session-id>/checkpoint.md`.
-If it is missing, say so instead of inventing memory. Read `state.json` beside it to see when it was written and whether the checkpoint was requested.
+The checkpoint is written automatically at compaction; do not write it yourself. If it is missing, say so instead of inventing memory. Read `metadata.json` beside it for the session identity and timestamp.

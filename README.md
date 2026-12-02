@@ -1,81 +1,86 @@
-# opencode-auto-checkpoint
+# opencode-compaction-memory
 
-Fires a full memory-checkpoint turn automatically before OpenCode's background compaction, so the agent writes a durable Markdown checkpoint while it still has the context — then lets OpenCode compact natively.
+At compaction time, OpenCode writes one lossy summary and discards the conversation. This plugin makes compaction produce **two** things instead:
 
-The problem this solves: OpenCode's native summary is lossy, and when the conversation is too long to compact it sends a *shortened* transcript and may leave out the oldest exchanges. This plugin uses your own checkpoint protocol to write the full record to disk first.
+1. a detailed Markdown checkpoint on disk, generated from the full transcript with a long-form memory protocol;
+2. the compaction summary the next agent actually sees, generated from that checkpoint using OpenCode's native summary structure plus subagents, skills, failed approaches, and verification.
 
-## Why 72%
+Both happen inside the `compaction` hook. The main agent cannot ignore it, because the plugin makes the model calls itself.
 
-Measured on a 1M-token OpenCode 2.3.2 session from `opencode.db`:
+## Why
 
-| Observation | Value |
-|---|---|
-| Background summary request | ~741k–788k input tokens |
-| Held summary swapped in | 850k (85%, default `buffer: "15%"`) |
-| Request after compaction | 44k–84k tokens |
+OpenCode's native summary is good but compact: in a real 1M-token session it produced a 7,387-character summary and dropped all ten subagent session IDs. Its `compaction_jobs` bridge (which would list subagents) is not enabled in 2.3.2.
 
-A trigger at 80% is too late: the summary snapshot already exists at ~780k, and the checkpoint turn is discarded by the ~15k recent-context window. 72% (720k) leaves room for the checkpoint turn to finish before the snapshot.
+The native prompt lives in [`packages/core/src/session/compaction.ts`](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/session/compaction.ts) (`SUMMARY_TEMPLATE` / `SUMMARY_RULES`). `prompts/summary.md` embeds that structure verbatim and adds the sections the native prompt lacks.
 
-## How it works
+## Flow
 
-- `ctx.session.hook("context")` — when the outgoing request is at or above 72% of the model window, once per 30 minutes, append `prompts/pre-compact.md` plus the absolute checkpoint path to `event.system`. The agent writes the file with its own `write` tool, exactly as if the protocol had been pasted.
-- If the checkpoint is still missing on the next continuations, append a short reminder (max 3), never the full 17.5 KB protocol.
-- `ctx.session.hook("compaction")` — append one pointer line with the checkpoint path; never assign `event.result`, never call `session.compact()`, never change `compaction.*` config.
-- After compaction, one short pointer on the next request tells the agent to read the checkpoint.
+```text
+compaction hook
+  ├─ collect transcript, previous checkpoint, subagents, skills, files, errors
+  ├─ call 1: V3 protocol + full transcript + previous checkpoint
+  │    └─ write ~/.local/state/opencode/memory/<project>/<session>/checkpoint.md
+  ├─ call 2: native summary template + checkpoint + deterministic registry
+  │    └─ event.result = { summary }
+  └─ on any failure: leave `result` unset → OpenCode's native summary runs
+```
 
-No plugin-side model calls, no chunking, no map-reduce, no restoration manifest.
+The checkpoint is cumulative: the previous file is merged into the next one. History keeps the last 20 checkpoints.
 
 ## Install
 
-Copy these into `~/.config/opencode/`:
+Copy into `~/.config/opencode/`:
 
-```
-plugins/auto-checkpoint.ts
-plugins/lib/auto-checkpoint/*
+```text
+plugins/compaction-memory.ts
+plugins/lib/compaction-memory/*
 prompts/pre-compact.md
+prompts/summary.md
 ```
 
-Append `AGENTS.amendment.md` to your global `AGENTS.md`, then restart OpenCode (or `opencode service restart`).
+Append `AGENTS.amendment.md` to your global `AGENTS.md`, then restart OpenCode.
 
-## Configuration
-
-None required. Background compaction stays enabled.
-
-- `AUTO_CHECKPOINT_RATIO` (env) or plugin option `thresholdRatio`: default `0.72`.
-- Plugin option `cooldownMs`: default `1800000` (30 min).
+Do not run this alongside an older pre-compaction plugin that also writes checkpoints; disable it first.
 
 ## Storage
 
-```
+```text
 ~/.local/state/opencode/memory/<project-id>/<session-id>/
 ├── checkpoint.md
-├── state.json
-└── errors.log
+├── metadata.json
+├── errors.log
+└── history/checkpoint-<timestamp>.md
 ```
 
-`state.json` holds only timestamps and the checkpoint path — no transcript, no credentials. `errors.log` is capped at 256 KB and redacts common token prefixes.
+`metadata.json` holds session identity, message count, model, and timestamps. No transcript and no credentials are written outside the checkpoint; `errors.log` is capped at 256 KB and redacts common token prefixes.
 
 ## Tests
 
 ```sh
-node --test plugins/lib/auto-checkpoint/__tests__/state.test.ts \
-          plugins/lib/auto-checkpoint/__tests__/prompt.test.ts \
-          plugins/lib/auto-checkpoint/__tests__/store.test.ts
+node --test plugins/lib/compaction-memory/__tests__/serialize.test.ts \
+          plugins/lib/compaction-memory/__tests__/registry.test.ts \
+          plugins/lib/compaction-memory/__tests__/store.test.ts \
+          plugins/lib/compaction-memory/__tests__/prompt.test.ts
 ```
 
-17 tests: threshold and cooldown logic, invalid env values, wrapped `ctx.model.list()` response, `context/input` limit bounds, base64 image inflation, path traversal, corrupt state recovery, atomic state writes, and minimum checkpoint size.
+14 tests cover transcript serialization and clipping, subagent/skill/file/error extraction, atomic checkpoint writes with a 20-file history, path-traversal safety, and both prompt builders.
 
 ## Verified
 
-- Forced-threshold run in a throwaway session: the hook injected the protocol, the agent wrote a 15,828-byte `checkpoint.md`, no `errors.log`, replied `CHECKPOINT SAVED`.
-- Manual compaction on that session: native summary produced (3,153 chars), status `completed`, and it contains the checkpoint pointer.
-- `event.result` is never set, so OpenCode's own summarizer still runs.
+End-to-end on a throwaway session:
+
+- checkpoint written: 20,013 bytes, 2 messages;
+- summary generated by the plugin: 3,330 chars, status `completed`;
+- headings included `## Subagents`, `## Skills`, `## Failed Approaches`, `## Verification`, `## Checkpoint`;
+- the summary contained the exact `checkpoint.md` path;
+- `event.result` set, so the native summarizer was skipped by design.
 
 ## Caveats
 
-- If the model's context limit cannot be resolved from `ctx.model.list()`, the hook skips rather than guessing; a wrong guess would fire far too early or never.
-- The checkpoint is written by the agent, so a model that ignores the instruction produces no checkpoint; the compaction hook then says "not found" instead of pretending.
-- OpenCode 2.x only (`ctx.session.hook("context")` / `"compaction"`).
+- One extra large model call per compaction (the checkpoint). The summary call is small because it reads the checkpoint.
+- The checkpoint call uses the full serialized transcript. If a session exceeds the model window, the provider will reject it; the hook then falls back to the native summary.
+- `event.result` replacement is intentional. If you prefer OpenCode's summary, remove that assignment and keep the checkpoint + `event.system` pointer.
+- `ctx.experimental.generate.text` is experimental in OpenCode 2.3.x; a future rename needs a one-line update.
 
 ## License
 
