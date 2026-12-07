@@ -1,5 +1,4 @@
 node_modules/
 *.log
-state.json
-checkpoint.md
+checkpoints/
 .DS_Store

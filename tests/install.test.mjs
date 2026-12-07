@@ -1,0 +1,65 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..")
+const installer = join(root, "scripts", "install.mjs")
+
+function run(home, args = []) {
+  return execFileSync(process.execPath, [installer, "--home", home, ...args], { encoding: "utf8" })
+}
+
+function harnessHome() {
+  const home = mkdtempSync(join(tmpdir(), "checkpoint-memory-"))
+  mkdirSync(join(home, ".claude"), { recursive: true })
+  mkdirSync(join(home, ".codex"), { recursive: true })
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true })
+  return home
+}
+
+function hookGroups(file) {
+  const doc = JSON.parse(readFileSync(file, "utf8"))
+  return (doc.hooks?.PreCompact ?? []).filter((group) => JSON.stringify(group).includes("checkpoint-memory"))
+}
+
+test("installs all three adapters and merges each hook once", () => {
+  const home = harnessHome()
+  run(home)
+
+  assert.ok(existsSync(join(home, ".claude", "commands", "checkpoint.md")))
+  assert.ok(existsSync(join(home, ".codex", "prompts", "checkpoint.md")))
+  assert.ok(existsSync(join(home, ".config", "opencode", "plugins", "compaction-memory.ts")))
+  assert.ok(existsSync(join(home, ".config", "opencode", "prompts", "summary.md")))
+  assert.ok(existsSync(join(home, ".checkpoint-memory", "precompact.mjs")))
+
+  assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 1)
+  assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 1)
+
+  run(home)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 1)
+  assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 1)
+})
+
+test("uninstall removes its own hooks, commands and markers", () => {
+  const home = harnessHome()
+  run(home)
+  run(home, ["--uninstall"])
+
+  assert.equal(existsSync(join(home, ".claude", "commands", "checkpoint.md")), false)
+  assert.equal(existsSync(join(home, ".codex", "prompts", "checkpoint.md")), false)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 0)
+  assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 0)
+  assert.equal(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("checkpoint-memory:begin"), false)
+  assert.equal(readFileSync(join(home, ".codex", "AGENTS.md"), "utf8").includes("checkpoint-memory:begin"), false)
+})
+
+test("dry run writes nothing", () => {
+  const home = harnessHome()
+  run(home, ["--dry-run"])
+  assert.equal(existsSync(join(home, ".claude", "commands", "checkpoint.md")), false)
+  assert.equal(existsSync(join(home, ".checkpoint-memory")), false)
+})

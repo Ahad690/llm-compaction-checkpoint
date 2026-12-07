@@ -1,86 +1,98 @@
-# opencode-compaction-memory
+# llm-compaction-checkpoint
 
-At compaction time, OpenCode writes one lossy summary and discards the conversation. This plugin makes compaction produce **two** things instead:
+Cross-harness memory checkpoints for OpenCode, Claude Code, and Codex.
 
-1. a detailed Markdown checkpoint on disk, generated from the full transcript with a long-form memory protocol;
-2. the compaction summary the next agent actually sees, generated from that checkpoint using OpenCode's native summary structure plus subagents, skills, failed approaches, and verification.
+This repository began as `opencode-auto-checkpoint`; the OpenCode two-phase design is preserved in `docs/opencode-design.md`, and the original plugin lives under `payload/opencode/`.
 
-Both happen inside the `compaction` hook. The main agent cannot ignore it, because the plugin makes the model calls itself.
+A single PowerShell command installs a detailed `/checkpoint` command into the harnesses you already have, and guards compaction so a session cannot compact without a fresh checkpoint.
 
-## Why
+The design follows ECC's installer: a PowerShell wrapper delegates to a dependency-free Node runtime; per-harness adapters install files and merge hooks; a shared apply layer backs up files and records what it changed.
 
-OpenCode's native summary is good but compact: in a real 1M-token session it produced a 7,387-character summary and dropped all ten subagent session IDs. Its `compaction_jobs` bridge (which would list subagents) is not enabled in 2.3.2.
+## What it installs
 
-The native prompt lives in [`packages/core/src/session/compaction.ts`](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/session/compaction.ts) (`SUMMARY_TEMPLATE` / `SUMMARY_RULES`). `prompts/summary.md` embeds that structure verbatim and adds the sections the native prompt lacks.
+| Harness | Files | Hook |
+|---|---|---|
+| **OpenCode** | `compaction-memory` plugin, libs, `pre-compact.md`, `summary.md` | Automatic `compaction` hook + `/checkpoint` command |
+| **Claude Code** | `~/.claude/commands/checkpoint.md` | `PreCompact` guard in `~/.claude/settings.json` |
+| **Codex** | `~/.codex/prompts/checkpoint.md` | `PreCompact` guard in `~/.codex/hooks.json` |
 
-## Flow
+Shared state lives in `~/.checkpoint-memory/`:
 
 ```text
-compaction hook
-  ├─ collect transcript, previous checkpoint, subagents, skills, files, errors
-  ├─ call 1: V3 protocol + full transcript + previous checkpoint
-  │    └─ write ~/.local/state/opencode/memory/<project>/<session>/checkpoint.md
-  ├─ call 2: native summary template + checkpoint + deterministic registry
-  │    └─ event.result = { summary }
-  └─ on any failure: leave `result` unset → OpenCode's native summary runs
+~/.checkpoint-memory/
+├── protocol.md
+├── precompact.mjs
+├── precompact.log
+├── install-state.json
+└── checkpoints/
+    ├── claude/checkpoint.md
+    └── codex/checkpoint.md
 ```
 
-The checkpoint is cumulative: the previous file is merged into the next one. History keeps the last 20 checkpoints.
+OpenCode keeps its checkpoints under `~/.local/state/opencode/memory/<project-id>/<session-id>/checkpoint.md`.
 
 ## Install
 
-Copy into `~/.config/opencode/`:
+From the repo:
 
-```text
-plugins/compaction-memory.ts
-plugins/lib/compaction-memory/*
-prompts/pre-compact.md
-prompts/summary.md
+```powershell
+.\install.ps1
 ```
 
-Append `AGENTS.amendment.md` to your global `AGENTS.md`, then restart OpenCode.
+Options:
 
-Do not run this alongside an older pre-compaction plugin that also writes checkpoints; disable it first.
-
-## Storage
-
-```text
-~/.local/state/opencode/memory/<project-id>/<session-id>/
-├── checkpoint.md
-├── metadata.json
-├── errors.log
-└── history/checkpoint-<timestamp>.md
+```powershell
+.\install.ps1 --dry-run
+.\install.ps1 --target claude,codex
+.\install.ps1 --uninstall
+.\install.ps1 --home C:\tmp\test-home --dry-run
 ```
 
-`metadata.json` holds session identity, message count, model, and timestamps. No transcript and no credentials are written outside the checkpoint; `errors.log` is capped at 256 KB and redacts common token prefixes.
+The installer detects `~/.claude`, `~/.codex`, and `~/.config/opencode` and only touches what it finds. Existing files are backed up as `<file>.bak-checkpoint-<timestamp>`.
 
-## Tests
+## Use
+
+- **Claude Code:** run `/checkpoint`; it writes `~/.checkpoint-memory/checkpoints/claude/checkpoint.md`.
+- **Codex:** run `/prompts:checkpoint`; it writes `~/.checkpoint-memory/checkpoints/codex/checkpoint.md`.
+- **OpenCode:** run `/checkpoint` or let compaction write the checkpoint automatically.
+
+The command embeds the full 20-section protocol, so the agent writes a detailed working-state file rather than a chat summary. It does not compact.
+
+## Compaction guard
+
+Claude Code and Codex `PreCompact` hooks call `precompact.mjs`. If a checkpoint is missing or older than 24 hours, the hook returns:
+
+```json
+{ "continue": false, "stopReason": "No fresh memory checkpoint at ... Run /checkpoint ..." }
+```
+
+That stops compaction before the context is replaced. Write the checkpoint, then compact again. The guard is a safety net, not a generator: it never calls a model.
+
+## Why not one shared generator
+
+Each harness has a different model, auth, and transcript format. The command asks the harness's own agent to write the file using its current context, so no API key, provider config, or transcript parser is shared. OpenCode is the exception: its plugin has a native generate API and writes the file itself.
+
+## Verify
 
 ```sh
-node --test plugins/lib/compaction-memory/__tests__/serialize.test.ts \
-          plugins/lib/compaction-memory/__tests__/registry.test.ts \
-          plugins/lib/compaction-memory/__tests__/store.test.ts \
-          plugins/lib/compaction-memory/__tests__/prompt.test.ts
+node --test tests/install.test.mjs
 ```
 
-14 tests cover transcript serialization and clipping, subagent/skill/file/error extraction, atomic checkpoint writes with a 20-file history, path-traversal safety, and both prompt builders.
+The test installs into a temporary home, checks the hook merge is idempotent, and verifies uninstall removes its own files without touching unrelated hooks.
 
-## Verified
+## Uninstall
 
-End-to-end on a throwaway session:
+```powershell
+.\install.ps1 --uninstall
+```
 
-- checkpoint written: 20,013 bytes, 2 messages;
-- summary generated by the plugin: 3,330 chars, status `completed`;
-- headings included `## Subagents`, `## Skills`, `## Failed Approaches`, `## Verification`, `## Checkpoint`;
-- the summary contained the exact `checkpoint.md` path;
-- `event.result` set, so the native summarizer was skipped by design.
+Removes installed files, hook entries containing `checkpoint-memory`, and the marked recovery block. Checkpoints are kept.
 
-## Caveats
+## Limits
 
-- One extra large model call per compaction (the checkpoint). The summary call is small because it reads the checkpoint.
-- The checkpoint call uses the full serialized transcript. If a session exceeds the model window, the provider will reject it; the hook then falls back to the native summary.
-- `event.result` replacement is intentional. If you prefer OpenCode's summary, remove that assignment and keep the checkpoint + `event.system` pointer.
-- `ctx.experimental.generate.text` is experimental in OpenCode 2.3.x; a future rename needs a one-line update.
+- Codex custom prompts are deprecated in favor of skills; they still load as `/prompts:<name>` in current releases. If they disappear in a future Codex release, the hook and a skill can replace them.
+- The guard checks a fixed per-harness path, not a session-specific one. A checkpoint from a different session can satisfy it for 24 hours; keep the file current when switching work.
+- Claude Code and Codex hooks must be reviewed/trusted after installation. Codex requires `/hooks` approval; Claude Code may prompt on first run.
 
 ## License
 
