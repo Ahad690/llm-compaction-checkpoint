@@ -42,6 +42,11 @@ Break the objective into smaller goals and report which are completed, which are
 - [commands or tests run, actual pass/fail results, and what remains unverified]
 - Never claim a pass that was not observed. If none, write "(none)".
 
+## Commits
+- `[full observed SHA]` ([branch]): [subject] - [purpose and status: committed, pushed, PR, merged, reverted]
+- Base: `[merge-base SHA]`. Uncommitted: [yes/no and the affected files].
+- Copy hashes exactly from git output; never invent or guess one. If none, write "(none)".
+
 ## Relevant Files
 List the files and directories, other than the current working directory, that another agent would need to open to continue this work. Include at most 15, most important first. Do not list every file that was read or changed. Include paths outside the current working directory when relevant. If none, write "(none)".
 - `[file or directory path]`: [brief reason it matters]

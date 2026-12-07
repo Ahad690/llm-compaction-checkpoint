@@ -74,6 +74,16 @@ Maintain a clear distinction between planned, attempted, implemented, and verifi
 
 Identify the single most important next action.
 
+### Commit Ledger
+
+Record the exact commit state of the work, not just the latest hash:
+
+- The base commit (merge-base with the target branch) and the working branch.
+- Every commit created or verified during this session, in order: full SHA as observed, subject, purpose, files or areas changed, verification run, and status (committed, pushed, pull request, merged, reverted).
+- The latest pushed or merged commit, and whether the remote matches local.
+- Uncommitted changes: `git status --short`, `git diff --stat`, and the exact next commit that should be made.
+- Copy hashes and messages from actual git output. Never invent, guess, or shorten a SHA beyond what was observed.
+
 ## 4. Complete Subagent Registry
 
 This section is mandatory whenever subagents have been used.
