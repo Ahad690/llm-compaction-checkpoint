@@ -3,6 +3,9 @@ You are writing the compaction summary for another agent that will resume this w
 You MUST use this format for your response (you may omit sections that aren't applicable). Do not include the <template> tags in your response.
 
 <template>
+## Snapshot
+- [checkpoint generation time and coverage; later work is not included; revalidate "still open" items before acting]
+
 ## Objective
 - [one or two brief sentences describing what the user is trying to accomplish]
 

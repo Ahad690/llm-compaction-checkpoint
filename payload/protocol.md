@@ -14,6 +14,17 @@ Preserve the knowledge that made you effective throughout this session.
 
 Do not initiate compaction yourself. Do not change the native compaction workflow. Do not begin unrelated tasks.
 
+## 0. Snapshot Boundary and Freshness
+
+This checkpoint is a snapshot, not live state.
+
+- State the checkpoint generation time if known; otherwise write "not observed".
+- State the last observed message, turn, commit, or tool result that the checkpoint covers.
+- Work after that point is not included. On long sessions, roughly 60,000-100,000 tokens of work can happen between preparation of a compaction summary and the compaction itself, and more can happen after this checkpoint is written.
+- Every "still open", "current state", "status", and "next action" item therefore means "as of this snapshot", not "now".
+- Before acting on any of them, revalidate against the live repository and services: `git status`, `git log`, open pull requests and CI, deployment health, and the actual files.
+- Never present a stale snapshot item as a present-tense fact.
+
 ## 1. Session Identity and Provenance
 
 Record all available metadata:
@@ -475,6 +486,7 @@ Before returning the checkpoint, verify:
 - Earlier still-relevant knowledge has not been silently dropped.
 - No secrets are included.
 - The checkpoint belongs to the correct session and worktree.
+- The checkpoint states its snapshot boundary and does not present stale status as current.
 
 Write "Unknown", "Not observed", or "None" where applicable instead of inventing information.
 

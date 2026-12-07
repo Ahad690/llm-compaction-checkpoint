@@ -4,6 +4,7 @@ import { serializeMessages } from "./lib/compaction-memory/serialize.ts"
 import { extractRegistries, formatRegistries } from "./lib/compaction-memory/registry.ts"
 import { buildCheckpointPrompt, buildSummaryPrompt, loadPrompt } from "./lib/compaction-memory/prompt.ts"
 import { checkpointDir, logFailure, memoryRoot, readCheckpoint, writeCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
+import { snapshotBanner, stripSnapshotBanner } from "./lib/compaction-memory/snapshot.ts"
 
 const CHECKPOINT_TIMEOUT_MS = 15 * 60_000
 const SUMMARY_TIMEOUT_MS = 2 * 60_000
@@ -55,12 +56,14 @@ async function listSubagents(ctx: any, sessionID: string): Promise<any[]> {
 async function writeSessionCheckpoint(
   ctx: any,
   input: { sessionID: string; model: unknown; messages: readonly unknown[]; protocol: string },
-): Promise<{ dir: string; path: string; checkpoint: string; registry: string; messageCount: number }> {
+): Promise<{ dir: string; path: string; checkpoint: string; registry: string; messageCount: number; generatedAt: string }> {
   const info = await ctx.session.get({ sessionID: input.sessionID }).catch(() => undefined)
   const dir = checkpointDir(projectID(info, ctx), input.sessionID)
   const checkpointPath = join(dir, "checkpoint.md")
-  const previous = await readCheckpoint(dir)
+  const previous = stripSnapshotBanner(await readCheckpoint(dir))
   const transcript = serializeMessages(input.messages ?? [])
+  const generatedAt = new Date().toISOString()
+  const messageCount = transcript.messageCount
   const skillList = unwrap(await ctx.skill.list().catch(() => []))
   const registries = extractRegistries({
     messages: input.messages ?? [],
@@ -84,18 +87,19 @@ async function writeSessionCheckpoint(
     CHECKPOINT_TIMEOUT_MS,
   )
 
-  await writeCheckpoint(dir, checkpoint.endsWith("\n") ? checkpoint : `${checkpoint}\n`)
+  await writeCheckpoint(dir, snapshotBanner(generatedAt, messageCount) + (checkpoint.endsWith("\n") ? checkpoint : `${checkpoint}\n`))
   await writeMetadata(dir, {
     sessionID: input.sessionID,
     projectID: projectID(info, ctx),
     directory: info?.directory ?? ctx.location?.directory,
     model: input.model,
-    messages: transcript.messageCount,
+    messages: messageCount,
     characters: checkpoint.length,
-    updatedAt: new Date().toISOString(),
+    generatedAt,
+    updatedAt: generatedAt,
   })
 
-  return { dir, path: checkpointPath, checkpoint, registry, messageCount: transcript.messageCount }
+  return { dir, path: checkpointPath, checkpoint, registry, messageCount, generatedAt }
 }
 
 export default {
@@ -130,7 +134,7 @@ export default {
             await ctx.session
               .synthetic({
                 sessionID,
-                text: `Memory checkpoint written to ${result.path} (${result.checkpoint.length} chars, ${result.messageCount} messages). No compaction was performed.`,
+                text: `Memory checkpoint written to ${result.path} (${result.checkpoint.length} chars, ${result.messageCount} messages, generated ${result.generatedAt}). It is a snapshot; later work is not included. No compaction was performed.`,
               })
               .catch(() => {})
           } catch (error) {
@@ -157,7 +161,7 @@ export default {
         // If our summary fails, the native summary still learns where the file is.
         event.system.push({
           type: "text",
-          text: `A detailed memory checkpoint was written to ${result.path}. Include this exact path in the summary; after compaction, read it before continuing.`,
+          text: `A detailed memory checkpoint was written to ${result.path}. It is a snapshot; work after it is not included. Include this exact path in the summary; after compaction, read it and revalidate any open items before continuing.`,
         })
 
         const summary = await generate(
@@ -172,7 +176,7 @@ export default {
           }),
           SUMMARY_TIMEOUT_MS,
         )
-        event.result = { summary }
+        event.result = { summary: snapshotBanner(result.generatedAt, result.messageCount) + summary }
       } catch (error) {
         await logFailure(dir, error)
         try {
