@@ -5,7 +5,7 @@ import { extractRegistries, formatRegistries } from "./lib/compaction-memory/reg
 import { buildCheckpointPrompt, buildSummaryPrompt, loadPrompt } from "./lib/compaction-memory/prompt.ts"
 import { checkpointDir, logFailure, memoryRoot, readCheckpoint, writeCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
 
-const CHECKPOINT_TIMEOUT_MS = 5 * 60_000
+const CHECKPOINT_TIMEOUT_MS = 15 * 60_000
 const SUMMARY_TIMEOUT_MS = 2 * 60_000
 
 function configDir(): string {
@@ -175,6 +175,17 @@ export default {
         event.result = { summary }
       } catch (error) {
         await logFailure(dir, error)
+        try {
+          const previous = await readCheckpoint(dir)
+          if (previous) {
+            event.system.push({
+              type: "text",
+              text: `Checkpoint generation failed (${String(error)}). The previous checkpoint at ${join(dir, "checkpoint.md")} may predate this compaction; include its path in the summary and read it after compaction.`,
+            })
+          }
+        } catch {
+          // The failure path must not throw either.
+        }
       }
     })
   },
