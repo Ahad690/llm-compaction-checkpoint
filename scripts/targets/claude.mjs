@@ -36,7 +36,7 @@ export function install(ctx) {
       "",
       `A detailed checkpoint is written automatically in \`${checkpointDir}\` as a new \`checkpoint_<head>_<timestamp>.md\` file:`,
       "",
-      "- at about 85% context by the Stop hook, in a background fork of the session;",
+      "- at about 85% of the effective auto-compact window by the Stop hook, in a background fork of the session;",
       "- immediately before compaction by the PreCompact hook.",
       "",
       "Do not run `/checkpoint` unless the user explicitly asks. Earlier checkpoints are kept.",

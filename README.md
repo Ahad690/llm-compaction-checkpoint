@@ -16,7 +16,7 @@ Requirements:
 
 - Node.js 20 or newer
 - git
-- Claude Code CLI, signed in
+- Claude Code CLI, signed in (2.1.x or newer; tested with `2.1.337`)
 
 ### Windows (PowerShell)
 
@@ -43,11 +43,11 @@ The universal installer is `node scripts/install.mjs`; `install.ps1` is the Wind
 3. Approve the `Stop` and `PreCompact` hooks if Claude asks.
 4. Confirm both hooks are listed.
 
-You do **not** need to run `/checkpoint` yourself. At about 85% context the `Stop` hook writes a checkpoint in the background. `PreCompact` uses the newest fresh checkpoint when compaction starts.
+You do **not** need to run `/checkpoint` yourself. At about 85% of the effective auto-compact window the `Stop` hook writes a checkpoint in the background. `PreCompact` uses the newest fresh checkpoint when compaction starts.
 
 ## What happens automatically
 
-- **At ~85% context:** the `Stop` hook runs after a turn, reads the transcript's last usage, and spawns a detached background checkpoint. The main session keeps running.
+- **At ~85% of the effective auto-compact window:** the `Stop` hook runs after a turn, reads the transcript's last usage, and spawns a detached background checkpoint. For example, 850k of a 1M window, or 340k of a 400k window. The main session keeps running.
 - **Before compaction:** the `PreCompact` hook allows compaction with the newest fresh checkpoint. If none exists, it waits for the background generation or writes one synchronously. If generation fails, it blocks and tells you to run `/checkpoint`.
 - **Every checkpoint is a new file.** Earlier checkpoints are never overwritten, truncated, renamed, or deleted.
 - **The model does not self-trigger.** `~/.claude/CLAUDE.md` tells Claude not to run `/checkpoint` on its own. The hooks own the timing.

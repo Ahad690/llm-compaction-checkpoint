@@ -58,7 +58,7 @@ test("installs all three adapters and merges each hook once", () => {
   assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 1)
 
   const memory = readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8")
-  assert.match(memory, /about 85% context/)
+  assert.match(memory, /about 85% of the effective auto-compact window/)
   assert.match(memory, /Do not run `\/checkpoint` unless the user explicitly asks/)
 
   run(home)
