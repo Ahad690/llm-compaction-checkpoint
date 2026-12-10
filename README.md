@@ -145,6 +145,18 @@ claude
 
 The threshold denominator comes from `modelSettings.<model>.autoCompactWindow` in `~/.claude/settings.json`. With a 1M window, 85% is about 850k tokens. If the setting is absent, the script uses 1M for the 5.5 model family and 200k otherwise.
 
+If Claude Code defaults a 1M model to a 400k auto-compact window and you want the full window, set it explicitly:
+
+```json
+"modelSettings": {
+  "claude-opus-5-5": {
+    "autoCompactWindow": 1000000
+  }
+}
+```
+
+Without that, the checkpoint triggers at 85% of 400k, not 85% of 1M.
+
 ## Inspect and troubleshoot
 
 Checkpoints:
