@@ -199,7 +199,7 @@ Common problems:
 | **OpenCode** | Automatic `compaction` hook + `/checkpoint`. Checkpoints live under `~/.local/state/opencode/memory/<project-id>/<session-id>/`. |
 | **Codex** | Manual `/prompts:checkpoint`, plus a `PreCompact` guard in `~/.codex/hooks.json`. Codex does not auto-generate. |
 
-Install all detected harnesses:
+Install all detected harnesses (from the cloned repo directory):
 
 ```powershell
 .\install.ps1
@@ -223,7 +223,7 @@ The installer only touches harnesses it detects, or the ones named by `--target`
 
 ## Uninstall
 
-Windows:
+Windows (from the cloned repo directory):
 
 ```powershell
 .\install.ps1 --uninstall
