@@ -1,22 +1,83 @@
 # llm-compaction-checkpoint
 
-Cross-harness memory checkpoints for OpenCode, Claude Code, and Codex.
+Automatic memory checkpoints for **Claude Code**, **OpenCode**, and **Codex**.
 
-This repository began as `opencode-auto-checkpoint`; the OpenCode two-phase design is preserved in `docs/opencode-design.md`, and the original plugin lives under `payload/opencode/`.
+A checkpoint is a detailed Markdown handoff written before context compaction. It preserves the working state, decisions, exact IDs, commits, failures, and next actions so the next agent does not have to rediscover them.
 
-A single PowerShell command installs a detailed `/checkpoint` command into the harnesses you already have, and guards compaction so a session cannot compact without a fresh checkpoint.
+Claude Code and OpenCode generate checkpoints automatically. Codex uses a manual command plus a compaction guard.
 
-The design follows ECC's installer: a PowerShell wrapper delegates to a dependency-free Node runtime; per-harness adapters install files and merge hooks; a shared apply layer backs up files and records what it changed.
+- Repository: <https://github.com/Ahad690/llm-compaction-checkpoint>
+- Tested with Claude Code `2.1.337` on Windows 11.
+- No API key is required. Claude Code uses your existing login/subscription.
 
-## What it installs
+## Quick start — Claude Code
 
-| Harness | Files | Hook |
-|---|---|---|
-| **OpenCode** | `compaction-memory` plugin, libs, `pre-compact.md`, `summary.md` | Automatic `compaction` hook + `/checkpoint` command |
-| **Claude Code** | `~/.claude/commands/checkpoint.md`, `claude-checkpoint.mjs` | `Stop` trigger at ~85% + `PreCompact` fallback in `~/.claude/settings.json` |
-| **Codex** | `~/.codex/prompts/checkpoint.md` | `PreCompact` guard in `~/.codex/hooks.json` |
+Requirements:
 
-Shared state lives in `~/.checkpoint-memory/`:
+- Node.js 20 or newer
+- git
+- Claude Code CLI, signed in
+
+### Windows (PowerShell)
+
+```powershell
+$d = "$env:TEMP\llm-compaction-checkpoint"
+git clone --depth 1 https://github.com/Ahad690/llm-compaction-checkpoint.git $d
+& "$d\install.ps1" --target claude
+```
+
+### macOS / Linux
+
+```bash
+d="$(mktemp -d)"
+git clone --depth 1 https://github.com/Ahad690/llm-compaction-checkpoint.git "$d"
+node "$d/scripts/install.mjs" --target claude
+```
+
+The universal installer is `node scripts/install.mjs`; `install.ps1` is the Windows convenience wrapper.
+
+### After installing
+
+1. Restart Claude Code, or open a new session.
+2. Run `/hooks`.
+3. Approve the `Stop` and `PreCompact` hooks if Claude asks.
+4. Confirm both hooks are listed.
+
+You do **not** need to run `/checkpoint` yourself. At about 85% context the `Stop` hook writes a checkpoint in the background. `PreCompact` uses the newest fresh checkpoint when compaction starts.
+
+## What happens automatically
+
+- **At ~85% context:** the `Stop` hook runs after a turn, reads the transcript's last usage, and spawns a detached background checkpoint. The main session keeps running.
+- **Before compaction:** the `PreCompact` hook allows compaction with the newest fresh checkpoint. If none exists, it waits for the background generation or writes one synchronously. If generation fails, it blocks and tells you to run `/checkpoint`.
+- **Every checkpoint is a new file.** Earlier checkpoints are never overwritten, truncated, renamed, or deleted.
+- **The model does not self-trigger.** `~/.claude/CLAUDE.md` tells Claude not to run `/checkpoint` on its own. The hooks own the timing.
+- **Manual snapshot:** `/checkpoint` is still available when you want one immediately.
+
+## Checkpoint files
+
+Claude Code checkpoints live in:
+
+```text
+~/.checkpoint-memory/checkpoints/claude/
+```
+
+Each file is named:
+
+```text
+checkpoint_<full HEAD commit>_<ISO timestamp>.md
+```
+
+Example:
+
+```text
+checkpoint_392009124ed964f6ba2b8da2e0762e6b5dd5b8c1_20261210T134048.432Z.md
+```
+
+The timestamp is ISO 8601 basic UTC, so there are no `:` or `-` characters in the time. If the session directory is not a git repository, `<head>` is `nohead`.
+
+A legacy `checkpoint.md` from an older install is still read, but new checkpoints use the versioned name.
+
+Shared state:
 
 ```text
 ~/.checkpoint-memory/
@@ -33,65 +94,148 @@ Shared state lives in `~/.checkpoint-memory/`:
     └── codex/checkpoint_<head>_<ISO>.md
 ```
 
-OpenCode keeps immutable checkpoints under `~/.local/state/opencode/memory/<project-id>/<session-id>/checkpoint_<head>_<ISO>.md`.
+## How the Claude background checkpoint works
 
-Every run creates a new file. Earlier checkpoints are never overwritten, truncated, renamed, or deleted. A legacy `checkpoint.md` from an older install is still read, but new checkpoints use the versioned name.
+Claude Code's `/btw` is a UI-only side question; it is not available in headless mode. The same fork is available through the CLI:
 
-## Install
+```text
+claude -p --resume <session-id> --fork-session \
+  --setting-sources project \
+  --allowedTools "" \
+  --autocompact 1m
+```
 
-From the repo:
+That runs a single side turn with the parent session's full context, without touching the main transcript. `claude-checkpoint.mjs` uses it to generate the checkpoint Markdown, then writes the new immutable file itself.
+
+The generator:
+
+- loads the 20-section protocol from `~/.checkpoint-memory/protocol.md`;
+- includes the newest previous checkpoint so knowledge is merged forward;
+- returns only Markdown, with tools disabled;
+- redacts common token patterns before writing;
+- falls back to a serialized transcript with `sonnet` if the session cannot be resumed.
+
+## Configuration
+
+Set these before launching Claude Code.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CHECKPOINT_THRESHOLD` | `0.85` | Fraction of the effective window that triggers the `Stop` checkpoint. Use `0.9` for 90%. |
+| `CHECKPOINT_MODEL` | session model | Model for the forked resume. Set `sonnet` to reduce cost. |
+| `CHECKPOINT_EFFORT` | `high` | Effort level for the checkpoint generation. |
+| `CHECKPOINT_TIMEOUT_MS` | `900000` | Maximum time for one generation (15 minutes). |
+| `CHECKPOINT_WAIT_MS` | `600000` | How long `PreCompact` waits for a background generation (10 minutes). |
+
+Windows PowerShell:
+
+```powershell
+$env:CHECKPOINT_THRESHOLD = "0.9"
+$env:CHECKPOINT_MODEL = "sonnet"
+claude
+```
+
+macOS / Linux:
+
+```bash
+export CHECKPOINT_THRESHOLD=0.9
+export CHECKPOINT_MODEL=sonnet
+claude
+```
+
+The threshold denominator comes from `modelSettings.<model>.autoCompactWindow` in `~/.claude/settings.json`. With a 1M window, 85% is about 850k tokens. If the setting is absent, the script uses 1M for the 5.5 model family and 200k otherwise.
+
+## Inspect and troubleshoot
+
+Checkpoints:
+
+```powershell
+Get-ChildItem "$env:USERPROFILE\.checkpoint-memory\checkpoints\claude" |
+  Sort-Object LastWriteTime -Descending
+```
+
+```bash
+ls -lt ~/.checkpoint-memory/checkpoints/claude | head
+```
+
+Log:
+
+```powershell
+Get-Content "$env:USERPROFILE\.checkpoint-memory\checkpoints.log" -Tail 30
+```
+
+```bash
+tail -30 ~/.checkpoint-memory/checkpoints.log
+```
+
+Useful log lines:
+
+```text
+stop skip ... reason=below threshold (52.1%)
+stop spawned ... usage=850000 window=1000000 pct=85.0
+checkpoint written ... path=... chars=...
+precompact allow ... reason=fresh checkpoint=...
+```
+
+State and locks:
+
+- `~/.checkpoint-memory/state/<session-id>.json` — last attempt, status, checkpoint path, usage.
+- `~/.checkpoint-memory/locks/<session-id>.lock` — a generation is in progress. Locks older than 30 minutes are treated as stale.
+
+Common problems:
+
+- **`/hooks` does not show the new hooks:** restart Claude Code and approve them. Some versions hot-reload `settings.json`; others need a restart.
+- **No checkpoint at 85%:** check `checkpoints.log`. Confirm the Stop hook is trusted, the session is not a subagent, and `CHECKPOINT_THRESHOLD` is what you expect.
+- **Compaction says a background checkpoint is still running:** wait a few minutes and compact again. `PreCompact` waits up to 10 minutes by default.
+- **Generation failed:** run `/checkpoint` manually, then compact. Check `checkpoints.log` and `state/<session-id>.json` for the error.
+- **A stale lock:** delete `~/.checkpoint-memory/locks/<session-id>.lock`; the next attempt can proceed.
+- **An older checkpoint is being used:** the newest fresh checkpoint wins. The 85% checkpoint is newer than a manual 45% one and remains until you remove it.
+
+## Other harnesses
+
+| Harness | Behavior |
+|---|---|
+| **Claude Code** | Automatic `Stop` checkpoint at ~85%, `PreCompact` fallback, manual `/checkpoint` still available. |
+| **OpenCode** | Automatic `compaction` hook + `/checkpoint`. Checkpoints live under `~/.local/state/opencode/memory/<project-id>/<session-id>/`. |
+| **Codex** | Manual `/prompts:checkpoint`, plus a `PreCompact` guard in `~/.codex/hooks.json`. Codex does not auto-generate. |
+
+Install all detected harnesses:
 
 ```powershell
 .\install.ps1
 ```
 
-Options:
+Or select them explicitly:
 
 ```powershell
-.\install.ps1 --dry-run
-.\install.ps1 --target claude,codex
-.\install.ps1 --uninstall
-.\install.ps1 --home C:\tmp\test-home --dry-run
+.\install.ps1 --target claude,codex,opencode
 ```
 
-The installer detects `~/.claude`, `~/.codex`, and `~/.config/opencode` and only touches what it finds. Existing files are backed up as `<file>.bak-checkpoint-<timestamp>`.
-
-## Use
-
-- **Claude Code:** automatic. The `Stop` hook writes a checkpoint at about 85% context in a background fork. The `PreCompact` hook uses the newest fresh checkpoint; if none exists, it waits for the background generation or writes one synchronously. `/checkpoint` remains available for a manual snapshot, but you should not need it.
-- **Codex:** run `/prompts:checkpoint`; it writes a new `~/.checkpoint-memory/checkpoints/codex/checkpoint_<head>_<ISO>.md`.
-- **OpenCode:** run `/checkpoint` or let compaction write the checkpoint automatically.
-
-The file name is `checkpoint_<full HEAD commit>_<ISO timestamp>.md`. The timestamp is ISO 8601 basic UTC, e.g. `20261210T124532.705Z`, so no `:` or `-` in the filename. If the working directory is not a git repository, `<head>` is `nohead`. The command embeds the full 20-section protocol, so the agent writes a detailed working-state file rather than a chat summary. It does not compact.
-
-## How Claude automation works
-
-Claude Code's `/btw` is a UI-only side question; headless mode does not expose it. The same fork is available through the CLI:
+Universal installer options:
 
 ```text
-claude -p --resume <session-id> --fork-session --setting-sources project \
-  --allowedTools "" --autocompact 1m
+node scripts/install.mjs [--dry-run] [--uninstall]
+  [--target claude,codex,opencode]
+  [--home DIR] [--checkpoint-home DIR]
 ```
 
-That runs a single side turn with the parent session's full context, without touching the main transcript. `claude-checkpoint.mjs` uses it to generate the checkpoint Markdown, then writes the new immutable file itself.
+The installer only touches harnesses it detects, or the ones named by `--target`. Existing files are backed up as `<file>.bak-checkpoint-<timestamp>`.
 
-- **`Stop` hook:** after each turn, reads the transcript's last usage. At `CHECKPOINT_THRESHOLD` (default `0.85`) of the model's configured `autoCompactWindow`, it spawns a detached background checkpoint and returns immediately.
-- **`PreCompact` hook:** if a fresh checkpoint exists, compaction is allowed immediately. If none exists, it waits for a background generation or runs one synchronously. If generation fails, compaction is blocked with a manual-command hint.
-- **No model self-triggering:** `~/.claude/CLAUDE.md` tells the model not to run `/checkpoint` on its own. The hooks own the timing.
-- **Tuning:** `CHECKPOINT_THRESHOLD` (e.g. `0.85`), `CHECKPOINT_MODEL` (defaults to the session model for the forked resume), `CHECKPOINT_EFFORT` (default `high`), `CHECKPOINT_TIMEOUT_MS`, and `CHECKPOINT_WAIT_MS`.
+## Uninstall
 
-## Compaction guard
+Windows:
 
-Claude Code and Codex use `PreCompact` hooks that read the newest `checkpoint*.md` in `~/.checkpoint-memory/checkpoints/<harness>/`.
+```powershell
+.\install.ps1 --uninstall
+```
 
-- **Claude Code:** `claude-checkpoint.mjs precompact` allows compaction with the newest fresh checkpoint for the session. If none exists, it tries to write one; if that fails, it exits 2 with the reason on stderr.
-- **Codex:** `precompact.mjs codex` blocks with `{"continue": false, "stopReason": "..."}` when no fresh checkpoint exists. Codex remains manual.
+macOS / Linux:
 
-The guard never deletes a checkpoint.
+```bash
+node scripts/install.mjs --uninstall
+```
 
-## Why not one shared generator
-
-Each harness has a different model, auth, and transcript format. OpenCode's plugin has a native generate API. Claude Code uses a forked resume of the same session, so the checkpoint sees the real conversation context without re-sending a transcript. Codex still asks its own agent to write the file via `/prompts:checkpoint`.
+This removes the installed hooks, command files, and marked recovery block. **Checkpoints are kept.**
 
 ## Verify
 
@@ -99,24 +243,19 @@ Each harness has a different model, auth, and transcript format. OpenCode's plug
 node --test tests/install.test.mjs tests/precompact.test.mjs tests/claude-checkpoint.test.mjs
 ```
 
-The tests install into a temporary home, check hook merging is idempotent, verify uninstall, exercise the 85% threshold, generate a checkpoint with a fake Claude binary, and check the PreCompact allow/block/fallback paths.
+The tests cover installation, idempotent hook merging, uninstall, the 85% threshold, checkpoint generation with a fake Claude binary, redaction, and the PreCompact allow/block paths.
 
-## Uninstall
+## Limits and privacy
 
-```powershell
-.\install.ps1 --uninstall
-```
-
-Removes installed files, hook entries containing `checkpoint-memory`, and the marked recovery block. Checkpoints are kept.
-
-## Limits
-
-- Codex custom prompts are deprecated in favor of skills; they still load as `/prompts:<name>` in current releases. If they disappear in a future Codex release, the hook and a skill can replace them.
-- The guard checks the newest file in a fixed per-harness directory, not a session-specific one. A checkpoint from a different session can satisfy it for 24 hours; keep the directory current when switching work.
-- Checkpoints accumulate. There is no automatic pruning; remove old files yourself if disk use matters.
-- Claude's automatic checkpoint uses the same Claude plan and can take several minutes at high context. It runs in the background at 85%; the `PreCompact` fallback waits for it or writes one synchronously.
-- Claude Code must load the new hooks. Current releases often hot-reload `settings.json`; if `/hooks` does not show the `Stop` hook, restart Claude Code and resume the session.
-- Claude Code and Codex hooks must be reviewed/trusted after installation. Codex requires `/hooks` approval; Claude Code may prompt on first run.
+- The Claude checkpoint uses your Claude Code plan and can take several minutes at high context. It runs in the background.
+- The threshold is approximate: it uses the last API response's context usage, not a live token count.
+- Checkpoints are local Markdown files. Generating one sends the session context to Anthropic as part of the normal Claude call; no extra service is involved.
+- Redaction covers common token shapes, but it is best-effort. Review a checkpoint before sharing it.
+- Checkpoints accumulate. There is no automatic pruning; delete old files yourself if disk use matters.
+- The guard checks the newest checkpoint in a per-harness directory. Claude checkpoint matching uses the session ID in the snapshot banner; legacy files without a banner can satisfy any session.
+- Claude Code hooks must be reviewed/trusted. Codex requires `/hooks` approval. Claude Code may prompt on first run.
+- The Node installer and the Claude hook are tested on Windows 11. The same Node path should work on macOS/Linux, but those platforms have not been tested here.
+- Codex remains manual: its `PreCompact` guard blocks compaction when no fresh checkpoint exists.
 
 ## License
 
