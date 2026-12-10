@@ -144,7 +144,7 @@ export function commandWithProtocol(protocol, checkpointDir, harness) {
     "- Every run creates a new file. Never overwrite, truncate, rename, or delete an existing checkpoint; earlier checkpoints are kept as history.",
     "- Do not write to a fixed `checkpoint.md`; that name is reserved for legacy checkpoints.",
     "",
-    "Before writing, read the newest existing `checkpoint_*.md` in that directory and carry forward still-relevant content per section 17 of the protocol.",
+    "Before writing, read the newest existing checkpoint file in that directory (`checkpoint_*.md`, or the legacy `checkpoint.md`) and carry forward still-relevant content per section 17 of the protocol.",
     "",
     "Rules:",
     "- Follow the protocol below exactly; do not replace it with a short chat summary.",
