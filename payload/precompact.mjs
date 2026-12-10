@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { appendFileSync, statSync } from "node:fs"
+import { appendFileSync, readdirSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const home = dirname(fileURLToPath(import.meta.url))
 const harness = process.argv[2] === "codex" ? "codex" : "claude"
-const checkpoint = join(home, "checkpoints", harness, "checkpoint.md")
+const checkpointDir = join(home, "checkpoints", harness)
 const command = harness === "codex" ? "/prompts:checkpoint" : "/checkpoint"
 
 function log(message) {
@@ -26,13 +26,32 @@ function readStdin() {
   })
 }
 
-function isFresh() {
+function newestCheckpoint() {
+  let newest
+  let names
   try {
-    const info = statSync(checkpoint)
-    return info.size >= 1024 && Date.now() - info.mtimeMs < 24 * 60 * 60 * 1000
+    names = readdirSync(checkpointDir)
   } catch {
-    return false
+    return undefined
   }
+  for (const name of names) {
+    if (!/^checkpoint.*\.md$/i.test(name)) continue
+    const path = join(checkpointDir, name)
+    try {
+      const info = statSync(path)
+      if (!info.isFile()) continue
+      if (!newest || info.mtimeMs > newest.mtimeMs) {
+        newest = { path, size: info.size, mtimeMs: info.mtimeMs }
+      }
+    } catch {
+      // Ignore files that vanish during the scan.
+    }
+  }
+  return newest
+}
+
+function isFresh(checkpoint) {
+  return Boolean(checkpoint) && checkpoint.size >= 1024 && Date.now() - checkpoint.mtimeMs < 24 * 60 * 60 * 1000
 }
 
 const raw = await readStdin()
@@ -44,18 +63,19 @@ try {
   process.exit(0)
 }
 
-if (isFresh()) {
-  log(`allow compaction session=${input.session_id ?? "unknown"}`)
+const checkpoint = newestCheckpoint()
+if (isFresh(checkpoint)) {
+  log(`allow compaction session=${input.session_id ?? "unknown"} checkpoint=${checkpoint.path}`)
   process.exit(0)
 }
 
-log(`block compaction session=${input.session_id ?? "unknown"} missing=${checkpoint}`)
+log(`block compaction session=${input.session_id ?? "unknown"} dir=${checkpointDir} newest=${checkpoint?.path ?? "none"}`)
 process.stdout.write(
   JSON.stringify({
     continue: false,
     stopReason:
-      `No fresh memory checkpoint at ${checkpoint}. ` +
-      `Run ${command} to write one, then compact again. ` +
-      "The checkpoint records the full working state for the next harness.",
+      `No fresh memory checkpoint in ${checkpointDir}. ` +
+      `Run ${command} to write a new checkpoint_<head>_<timestamp>.md file, then compact again. ` +
+      "Earlier checkpoints are kept; the guard reads the newest one.",
   }),
 )

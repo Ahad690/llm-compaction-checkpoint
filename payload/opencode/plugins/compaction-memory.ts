@@ -1,9 +1,10 @@
+import { execFile } from "node:child_process"
 import { join } from "node:path"
 import { homedir } from "node:os"
 import { serializeMessages } from "./lib/compaction-memory/serialize.ts"
 import { extractRegistries, formatRegistries } from "./lib/compaction-memory/registry.ts"
 import { buildCheckpointPrompt, buildSummaryPrompt, loadPrompt } from "./lib/compaction-memory/prompt.ts"
-import { checkpointDir, logFailure, memoryRoot, readCheckpoint, writeCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
+import { checkpointDir, latestCheckpointPath, logFailure, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
 import { snapshotBanner, stripSnapshotBanner } from "./lib/compaction-memory/snapshot.ts"
 
 const CHECKPOINT_TIMEOUT_MS = 15 * 60_000
@@ -43,6 +44,18 @@ async function generate(ctx: any, model: unknown, prompt: string, ms: number): P
   return text
 }
 
+async function gitHead(directory: string): Promise<string> {
+  if (!directory) return "nohead"
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      ["-C", directory, "rev-parse", "HEAD"],
+      { timeout: 5_000, windowsHide: true },
+      (error, stdout) => resolve(error ? "nohead" : String(stdout).trim() || "nohead"),
+    )
+  })
+}
+
 async function listSubagents(ctx: any, sessionID: string): Promise<any[]> {
   const page = await ctx.session.list({ parentID: sessionID, limit: 50 }).catch(() => [])
   return unwrap(page).map((session: any) => ({
@@ -59,10 +72,13 @@ async function writeSessionCheckpoint(
 ): Promise<{ dir: string; path: string; checkpoint: string; registry: string; messageCount: number; generatedAt: string }> {
   const info = await ctx.session.get({ sessionID: input.sessionID }).catch(() => undefined)
   const dir = checkpointDir(projectID(info, ctx), input.sessionID)
-  const checkpointPath = join(dir, "checkpoint.md")
+  const directory = info?.directory ?? ctx.location?.directory ?? ""
+  const generatedAtDate = new Date()
+  const generatedAt = generatedAtDate.toISOString()
+  const head = await gitHead(directory)
+  const checkpointPath = await nextCheckpointPath(dir, head, generatedAtDate)
   const previous = stripSnapshotBanner(await readCheckpoint(dir))
   const transcript = serializeMessages(input.messages ?? [])
-  const generatedAt = new Date().toISOString()
   const messageCount = transcript.messageCount
   const skillList = unwrap(await ctx.skill.list().catch(() => []))
   const registries = extractRegistries({
@@ -82,19 +98,25 @@ async function writeSessionCheckpoint(
       registry,
       checkpointPath,
       sessionID: input.sessionID,
-      directory: info?.directory ?? ctx.location?.directory ?? "",
+      directory,
     }),
     CHECKPOINT_TIMEOUT_MS,
-  )
+  ).catch((error) => {
+    // Let the caller find the previous checkpoint even when generation fails.
+    if (error && typeof error === "object") (error as any).checkpointDir = dir
+    throw error
+  })
 
-  await writeCheckpoint(dir, snapshotBanner(generatedAt, messageCount) + (checkpoint.endsWith("\n") ? checkpoint : `${checkpoint}\n`))
+  await writeCheckpoint(checkpointPath, snapshotBanner(generatedAt, messageCount) + (checkpoint.endsWith("\n") ? checkpoint : `${checkpoint}\n`))
   await writeMetadata(dir, {
     sessionID: input.sessionID,
     projectID: projectID(info, ctx),
-    directory: info?.directory ?? ctx.location?.directory,
+    directory,
     model: input.model,
     messages: messageCount,
     characters: checkpoint.length,
+    head,
+    checkpointPath,
     generatedAt,
     updatedAt: generatedAt,
   })
@@ -138,7 +160,8 @@ export default {
               })
               .catch(() => {})
           } catch (error) {
-            await logFailure(dir, error)
+            const failureDir = typeof (error as any)?.checkpointDir === "string" ? (error as any).checkpointDir : dir
+            await logFailure(failureDir, error)
             await ctx.session
               .synthetic({ sessionID, text: `Checkpoint failed: ${String(error)}` })
               .catch(() => {})
@@ -178,13 +201,14 @@ export default {
         )
         event.result = { summary: snapshotBanner(result.generatedAt, result.messageCount) + summary }
       } catch (error) {
-        await logFailure(dir, error)
+        const failureDir = typeof (error as any)?.checkpointDir === "string" ? (error as any).checkpointDir : dir
+        await logFailure(failureDir, error)
         try {
-          const previous = await readCheckpoint(dir)
+          const previous = await latestCheckpointPath(failureDir)
           if (previous) {
             event.system.push({
               type: "text",
-              text: `Checkpoint generation failed (${String(error)}). The previous checkpoint at ${join(dir, "checkpoint.md")} may predate this compaction; include its path in the summary and read it after compaction.`,
+              text: `Checkpoint generation failed (${String(error)}). The previous checkpoint at ${previous} may predate this compaction; include its path in the summary and read it after compaction.`,
             })
           }
         } catch {

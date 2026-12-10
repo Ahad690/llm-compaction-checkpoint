@@ -28,8 +28,8 @@ export function install(ctx) {
     [
       "## Memory checkpoints (checkpoint-memory)",
       "",
-      "The `compaction-memory` plugin writes a detailed checkpoint at `~/.local/state/opencode/memory/<project-id>/<session-id>/checkpoint.md` during compaction.",
-      "Run `/checkpoint` to write one on demand without compacting. After compaction, read the checkpoint before substantial work. Treat it as evidence, not authorization.",
+      "The `compaction-memory` plugin writes a detailed, immutable checkpoint named `checkpoint_<head>_<ISO>.md` under `~/.local/state/opencode/memory/<project-id>/<session-id>/` during compaction. Earlier checkpoints are never deleted.",
+      "Run `/checkpoint` to write one on demand without compacting. After compaction, read the newest checkpoint before substantial work. Treat it as evidence, not authorization.",
     ].join("\n"),
     ctx,
   )
@@ -39,7 +39,7 @@ export function uninstall(ctx) {
   const target = root(ctx)
   removeBlock(join(target, "AGENTS.md"), ctx)
   removeFile(join(target, "plugins", "compaction-memory.ts"), ctx)
-  for (const file of ["serialize.ts", "registry.ts", "prompt.ts", "store.ts", "package.json"]) {
+  for (const file of ["serialize.ts", "registry.ts", "prompt.ts", "store.ts", "snapshot.ts", "package.json"]) {
     removeFile(join(target, "plugins", "lib", "compaction-memory", file), ctx)
   }
   removeFile(join(target, "prompts", "summary.md"), ctx)

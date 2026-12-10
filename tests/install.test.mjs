@@ -33,8 +33,19 @@ test("installs all three adapters and merges each hook once", () => {
   assert.ok(existsSync(join(home, ".claude", "commands", "checkpoint.md")))
   assert.ok(existsSync(join(home, ".codex", "prompts", "checkpoint.md")))
   assert.ok(existsSync(join(home, ".config", "opencode", "plugins", "compaction-memory.ts")))
+  assert.ok(existsSync(join(home, ".config", "opencode", "plugins", "lib", "compaction-memory", "snapshot.ts")))
   assert.ok(existsSync(join(home, ".config", "opencode", "prompts", "summary.md")))
   assert.ok(existsSync(join(home, ".checkpoint-memory", "precompact.mjs")))
+
+  for (const prompt of [
+    join(home, ".claude", "commands", "checkpoint.md"),
+    join(home, ".codex", "prompts", "checkpoint.md"),
+  ]) {
+    const text = readFileSync(prompt, "utf8")
+    assert.match(text, /checkpoint_<head>_<timestamp>\.md/)
+    assert.match(text, /Never overwrite, truncate, rename, or delete an existing checkpoint/)
+    assert.match(text, /Every run creates a new file/)
+  }
 
   assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 1)
   assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 1)

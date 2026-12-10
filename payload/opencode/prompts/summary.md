@@ -58,8 +58,8 @@ List the files and directories, other than the current working directory, that a
 - [facts the next agent cannot continue without and cannot easily find on its own; or "(none)"]
 
 ## Checkpoint
-- Path: `[absolute path to checkpoint.md]`
-- Read this file before continuing. It is the detailed record this summary was derived from.
+- Path: `[absolute path to the new checkpoint_<head>_<ISO>.md file]`
+- Read this file before continuing. It is the detailed record this summary was derived from. Earlier checkpoint files are immutable history and must not be deleted.
 </template>
 
 Rules:

@@ -46,8 +46,12 @@ It keeps the native rules (terse bullets, exact paths/commands/identifiers, work
 
 - Checkpoint generation fails → log, do not set `result`, native summary runs.
 - Checkpoint succeeds, summary fails → checkpoint stays on disk, `event.system` tells the native summarizer where it is.
-- Timeouts: 5 minutes for the checkpoint, 2 minutes for the summary.
+- Timeouts: 15 minutes for the checkpoint, 2 minutes for the summary.
 - The hook never throws.
+
+## Immutable checkpoint files
+
+Each run writes a new `checkpoint_<full HEAD>_<ISO>.md` file. The HEAD commit comes from `git -C <session directory> rev-parse HEAD`; non-git directories use `nohead`. The timestamp is ISO 8601 basic UTC (`20261210T124532.705Z`). Existing checkpoint files are never overwritten or pruned; the reader picks the newest one by mtime.
 
 ## Evidence
 

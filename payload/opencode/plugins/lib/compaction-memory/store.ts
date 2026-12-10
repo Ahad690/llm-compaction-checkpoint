@@ -1,13 +1,19 @@
-import { appendFile, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 
-const MAX_HISTORY = 20
 const MAX_LOG_BYTES = 256 * 1_024
+const CHECKPOINT_PATTERN = /^checkpoint.*\.md$/i
 
 function sanitize(id: string): string {
   return id.replace(/[^A-Za-z0-9_-]/g, "_") || "unknown"
+}
+
+function sanitizeHead(head: string): string {
+  const value = String(head ?? "").trim().replace(/[^A-Za-z0-9_-]/g, "")
+  return value || "nohead"
 }
 
 export function memoryRoot(home = homedir()): string {
@@ -20,41 +26,65 @@ export function checkpointDir(projectID: string, sessionID: string): string {
   return join(memoryRoot(), sanitize(projectID || "project"), sanitize(sessionID || "session"))
 }
 
-export async function readCheckpoint(dir: string): Promise<string> {
+export function checkpointFileName(head: string, now = new Date()): string {
+  // ISO 8601 basic UTC: 20261210T124532.705Z. This matches the existing
+  // Codex/Claude archives and is safe on Windows.
+  const stamp = now.toISOString().replace(/[-:]/g, "")
+  return `checkpoint_${sanitizeHead(head)}_${stamp}.md`
+}
+
+export async function listCheckpoints(dir: string): Promise<string[]> {
+  let entries
   try {
-    return await readFile(join(dir, "checkpoint.md"), "utf8")
+    entries = await readdir(dir, { withFileTypes: true })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return ""
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
     throw error
   }
-}
 
-export async function writeCheckpoint(dir: string, markdown: string, now = new Date()): Promise<{ path: string; history?: string }> {
-  await mkdir(join(dir, "history"), { recursive: true })
-  const target = join(dir, "checkpoint.md")
-  const previous = await readCheckpoint(dir)
-  let history: string | undefined
-  if (previous) {
-    const stamp = now.toISOString().replace(/[:.]/g, "-")
-    history = join(dir, "history", `checkpoint-${stamp}.md`)
-    await writeFile(history, previous, { encoding: "utf8", mode: 0o600 })
-    await pruneHistory(dir)
-  }
-  const temp = `${target}.${randomUUID()}.tmp`
-  await writeFile(temp, markdown, { encoding: "utf8", mode: 0o600 })
-  await rename(temp, target)
-  return { path: target, ...(history ? { history } : {}) }
-}
-
-async function pruneHistory(dir: string): Promise<void> {
-  try {
-    const files = (await readdir(join(dir, "history"))).sort()
-    for (const file of files.slice(0, Math.max(0, files.length - MAX_HISTORY))) {
-      await unlink(join(dir, "history", file))
+  const found: Array<{ path: string; mtimeMs: number }> = []
+  for (const entry of entries) {
+    if (!entry.isFile() || !CHECKPOINT_PATTERN.test(entry.name)) continue
+    const path = join(dir, entry.name)
+    try {
+      const info = await stat(path)
+      found.push({ path, mtimeMs: info.mtimeMs })
+    } catch {
+      // A file that vanished between readdir and stat is not a candidate.
     }
-  } catch {
-    // History is best-effort.
   }
+
+  return found
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.path.localeCompare(a.path))
+    .map((item) => item.path)
+}
+
+export async function latestCheckpointPath(dir: string): Promise<string> {
+  return (await listCheckpoints(dir))[0] ?? ""
+}
+
+export async function readCheckpoint(dir: string): Promise<string> {
+  const path = await latestCheckpointPath(dir)
+  if (!path) return ""
+  return readFile(path, "utf8")
+}
+
+export async function nextCheckpointPath(dir: string, head: string, now = new Date()): Promise<string> {
+  await mkdir(dir, { recursive: true })
+  const base = checkpointFileName(head, now)
+  for (let attempt = 1; ; attempt++) {
+    const name = attempt === 1 ? base : base.replace(/\.md$/, `-${attempt}.md`)
+    const path = join(dir, name)
+    if (!existsSync(path)) return path
+  }
+}
+
+export async function writeCheckpoint(path: string, markdown: string): Promise<{ path: string }> {
+  await mkdir(dirname(path), { recursive: true })
+  const temp = `${path}.${randomUUID()}.tmp`
+  await writeFile(temp, markdown, { encoding: "utf8", mode: 0o600 })
+  await rename(temp, path)
+  return { path }
 }
 
 export async function writeMetadata(dir: string, value: unknown): Promise<void> {

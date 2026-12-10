@@ -34,7 +34,7 @@ Record all available metadata:
 - Project name, repository root, and working directory.
 - Git branch, worktree, and relevant commit hashes.
 - Active agent, model, and relevant runtime configuration.
-- Checkpoint timestamp and previous checkpoint reference.
+- Checkpoint file name, HEAD commit used in it, timestamp, and previous checkpoint reference.
 - Current task, implementation phase, and last completed operation.
 - Source message or tool-call identifiers for important evidence, where available.
 
@@ -424,6 +424,9 @@ Do not ask the user again for information they already provided.
 
 If previous checkpoints exist:
 
+- Treat earlier checkpoint files as immutable history. Never overwrite, truncate, rename, or delete one.
+- Each new checkpoint is written to a new file named `checkpoint_<head>_<ISO>.md`.
+- Read the newest earlier checkpoint and merge its still-relevant knowledge forward.
 - Retain all still-relevant knowledge from them.
 - Merge new findings into the existing understanding.
 - Deduplicate repeated information.
@@ -487,6 +490,7 @@ Before returning the checkpoint, verify:
 - No secrets are included.
 - The checkpoint belongs to the correct session and worktree.
 - The checkpoint states its snapshot boundary and does not present stale status as current.
+- The checkpoint is written to a new `checkpoint_<head>_<ISO>.md` file, and no earlier checkpoint file was overwritten, renamed, or deleted.
 
 Write "Unknown", "Not observed", or "None" where applicable instead of inventing information.
 

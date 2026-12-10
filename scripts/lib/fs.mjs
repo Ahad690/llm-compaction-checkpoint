@@ -125,7 +125,7 @@ export function removeFile(file, ctx) {
   return true
 }
 
-export function commandWithProtocol(protocol, checkpointPath, harness) {
+export function commandWithProtocol(protocol, checkpointDir, harness) {
   const slash = harness === "codex" ? "/prompts:checkpoint" : "/checkpoint"
   return [
     "---",
@@ -134,13 +134,23 @@ export function commandWithProtocol(protocol, checkpointPath, harness) {
     "",
     "# Memory checkpoint",
     "",
-    `Write a complete memory checkpoint to \`${checkpointPath}\` using your file-writing tool.`,
+    `Write a complete memory checkpoint to a new Markdown file in \`${checkpointDir}\` using your file-writing tool.`,
+    "",
+    "## File naming (required)",
+    "",
+    "- Get the full HEAD commit for the current repository with `git rev-parse HEAD`. If it fails or there is no commit, use `nohead`.",
+    "- Take the current UTC time in ISO 8601 and remove every `-` and `:` (for example `2026-12-10T12:45:32.705Z` becomes `20261210T124532.705Z`).",
+    "- Name the file `checkpoint_<head>_<timestamp>.md` inside that directory.",
+    "- Every run creates a new file. Never overwrite, truncate, rename, or delete an existing checkpoint; earlier checkpoints are kept as history.",
+    "- Do not write to a fixed `checkpoint.md`; that name is reserved for legacy checkpoints.",
+    "",
+    "Before writing, read the newest existing `checkpoint_*.md` in that directory and carry forward still-relevant content per section 17 of the protocol.",
     "",
     "Rules:",
     "- Follow the protocol below exactly; do not replace it with a short chat summary.",
     "- Ignore the protocol's closing note about a persistence hook; in this harness you are the writer.",
     "- Do not compact or delete the conversation.",
-    "- Reply with the absolute path when the file is written.",
+    "- Reply with the absolute path of the new file when it is written.",
     `- This command is invoked as \`${slash}\`.`,
     "",
     "<protocol>",

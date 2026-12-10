@@ -1,15 +1,52 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, readdir } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
-import { checkpointDir, memoryRoot, readCheckpoint, writeCheckpoint, writeMetadata } from "../store.ts"
+import { checkpointDir, checkpointFileName, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeMetadata } from "../store.ts"
 
-test("checkpoint write keeps the latest and caps history at 20", async () => {
+test("checkpoint names end with the full head commit and an ISO timestamp", () => {
+  const head = "318981a9639d8f4480c766a69a8a02de1238ef00"
+  const name = checkpointFileName(head, new Date("2026-12-10T09:15:00.123Z"))
+  assert.equal(name, "checkpoint_318981a9639d8f4480c766a69a8a02de1238ef00_20261210T091500.123Z.md")
+  assert.equal(checkpointFileName("", new Date("2026-12-10T09:15:00.123Z")), "checkpoint_nohead_20261210T091500.123Z.md")
+})
+
+test("writes create immutable files and never prune earlier checkpoints", async () => {
   const dir = await mkdtemp(join(tmpdir(), "compaction-memory-"))
-  for (let i = 0; i < 25; i++) await writeCheckpoint(dir, `# checkpoint ${i}`)
+  for (let i = 0; i < 25; i++) {
+    const now = new Date(Date.UTC(2026, 11, 10, 9, 15, i))
+    const path = await nextCheckpointPath(dir, "abc1234", now)
+    await writeCheckpoint(path, `# checkpoint ${i}`)
+  }
   assert.match(await readCheckpoint(dir), /# checkpoint 24/)
-  assert.equal((await readdir(join(dir, "history"))).length, 20)
+  assert.equal((await readdir(dir)).filter((name) => /^checkpoint.*\.md$/.test(name)).length, 25)
+})
+
+test("reads the newest checkpoint whether it is versioned or legacy", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "compaction-memory-"))
+  const legacy = join(dir, "checkpoint.md")
+  await writeFile(legacy, "# legacy")
+  await utimes(legacy, new Date("2026-12-09T00:00:00Z"), new Date("2026-12-09T00:00:00Z"))
+
+  const versioned = await nextCheckpointPath(dir, "abc1234", new Date("2026-12-10T00:00:00Z"))
+  await writeCheckpoint(versioned, "# versioned")
+  assert.match(await readCheckpoint(dir), /# versioned/)
+
+  const newer = await nextCheckpointPath(dir, "def5678", new Date("2026-12-11T00:00:00Z"))
+  await writeCheckpoint(newer, "# newer")
+  assert.match(await readCheckpoint(dir), /# newer/)
+})
+
+test("a repeated name gets a suffix instead of overwriting the earlier file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "compaction-memory-"))
+  const now = new Date("2026-12-10T09:15:00.123Z")
+  const first = await nextCheckpointPath(dir, "abc1234", now)
+  await writeCheckpoint(first, "# first")
+  const second = await nextCheckpointPath(dir, "abc1234", now)
+  assert.notEqual(second, first)
+  await writeCheckpoint(second, "# second")
+  assert.equal(await readFile(first, "utf8"), "# first")
 })
 
 test("metadata is written atomically", async () => {
