@@ -21,9 +21,9 @@ function harnessHome() {
   return home
 }
 
-function hookGroups(file) {
+function hookGroups(file, event) {
   const doc = JSON.parse(readFileSync(file, "utf8"))
-  return (doc.hooks?.PreCompact ?? []).filter((group) => JSON.stringify(group).includes("checkpoint-memory"))
+  return (doc.hooks?.[event] ?? []).filter((group) => JSON.stringify(group).includes("checkpoint-memory"))
 }
 
 test("installs all three adapters and merges each hook once", () => {
@@ -36,6 +36,7 @@ test("installs all three adapters and merges each hook once", () => {
   assert.ok(existsSync(join(home, ".config", "opencode", "plugins", "lib", "compaction-memory", "snapshot.ts")))
   assert.ok(existsSync(join(home, ".config", "opencode", "prompts", "summary.md")))
   assert.ok(existsSync(join(home, ".checkpoint-memory", "precompact.mjs")))
+  assert.ok(existsSync(join(home, ".checkpoint-memory", "claude-checkpoint.mjs")))
 
   for (const prompt of [
     join(home, ".claude", "commands", "checkpoint.md"),
@@ -47,12 +48,23 @@ test("installs all three adapters and merges each hook once", () => {
     assert.match(text, /Every run creates a new file/)
   }
 
-  assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 1)
-  assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 1)
+  const claudePrecompact = hookGroups(join(home, ".claude", "settings.json"), "PreCompact")
+  const claudeStop = hookGroups(join(home, ".claude", "settings.json"), "Stop")
+  assert.equal(claudePrecompact.length, 1)
+  assert.equal(claudeStop.length, 1)
+  assert.equal(claudePrecompact[0].hooks[0].timeout, 900)
+  assert.match(claudePrecompact[0].hooks[0].command, /claude-checkpoint\.mjs" precompact/)
+  assert.match(claudeStop[0].hooks[0].command, /claude-checkpoint\.mjs" stop/)
+  assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 1)
+
+  const memory = readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8")
+  assert.match(memory, /about 85% context/)
+  assert.match(memory, /Do not run `\/checkpoint` unless the user explicitly asks/)
 
   run(home)
-  assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 1)
-  assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 1)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json"), "PreCompact").length, 1)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json"), "Stop").length, 1)
+  assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 1)
 })
 
 test("uninstall removes its own hooks, commands and markers", () => {
@@ -62,8 +74,10 @@ test("uninstall removes its own hooks, commands and markers", () => {
 
   assert.equal(existsSync(join(home, ".claude", "commands", "checkpoint.md")), false)
   assert.equal(existsSync(join(home, ".codex", "prompts", "checkpoint.md")), false)
-  assert.equal(hookGroups(join(home, ".claude", "settings.json")).length, 0)
-  assert.equal(hookGroups(join(home, ".codex", "hooks.json")).length, 0)
+  assert.equal(existsSync(join(home, ".checkpoint-memory", "claude-checkpoint.mjs")), false)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json"), "PreCompact").length, 0)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json"), "Stop").length, 0)
+  assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 0)
   assert.equal(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("checkpoint-memory:begin"), false)
   assert.equal(readFileSync(join(home, ".codex", "AGENTS.md"), "utf8").includes("checkpoint-memory:begin"), false)
 })

@@ -71,10 +71,15 @@ function main() {
   if (!options.uninstall) {
     const shared = { ...ctxBase, target: "shared" }
     copyFile(join(payload, "precompact.mjs"), join(options.checkpointHome, "precompact.mjs"), shared)
+    copyFile(join(payload, "claude-checkpoint.mjs"), join(options.checkpointHome, "claude-checkpoint.mjs"), shared)
     copyFile(join(payload, "protocol.md"), join(options.checkpointHome, "protocol.md"), shared)
     for (const harness of ["claude", "codex"]) {
       if (options.dryRun) continue
       mkdirSync(join(options.checkpointHome, "checkpoints", harness), { recursive: true })
+    }
+    if (!options.dryRun) {
+      mkdirSync(join(options.checkpointHome, "state"), { recursive: true })
+      mkdirSync(join(options.checkpointHome, "locks"), { recursive: true })
     }
   }
 

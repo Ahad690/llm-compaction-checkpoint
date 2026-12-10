@@ -73,7 +73,7 @@ export function removeBlock(file, ctx) {
   return writeText(file, next, ctx)
 }
 
-export function mergeHook(file, event, command, ctx) {
+export function mergeHook(file, event, command, ctx, options = {}) {
   let doc = {}
   const current = readText(file)
   if (current.trim()) {
@@ -86,17 +86,18 @@ export function mergeHook(file, event, command, ctx) {
   doc.hooks ??= {}
   const existing = Array.isArray(doc.hooks[event]) ? doc.hooks[event] : []
   const filtered = existing.filter((group) => !JSON.stringify(group).includes(HOOK_MARKER))
-  filtered.push({
-    matcher: "manual|auto",
+  const group = {
     hooks: [
       {
         type: "command",
         command,
-        timeout: 15,
-        statusMessage: "Checking memory checkpoint",
+        timeout: options.timeout ?? 15,
+        statusMessage: options.statusMessage ?? "Checking memory checkpoint",
       },
     ],
-  })
+  }
+  if (options.matcher !== null) group.matcher = options.matcher ?? "manual|auto"
+  filtered.push(group)
   doc.hooks[event] = filtered
   return writeText(file, `${JSON.stringify(doc, null, 2)}\n`, ctx)
 }
