@@ -43,15 +43,29 @@ The universal installer is `node scripts/install.mjs`; `install.ps1` is the Wind
 3. Approve the `Stop` and `PreCompact` hooks if Claude asks.
 4. Confirm both hooks are listed.
 
-You do **not** need to run `/checkpoint` yourself. At about 85% of the effective auto-compact window the `Stop` hook writes a checkpoint in the background. `PreCompact` uses the newest fresh checkpoint when compaction starts.
+You do **not** need to run `/checkpoint` yourself. At about 85% of the effective auto-compact window the `Stop` hook writes a checkpoint in the background. `PreCompact` checks that the checkpoint covers the latest turn and writes one first if needed.
 
 ## What happens automatically
 
 - **At ~85% of the effective auto-compact window:** the `Stop` hook runs after a turn, reads the transcript's last usage, and spawns a detached background checkpoint. For example, 850k of a 1M window, or 340k of a 400k window. The main session keeps running.
-- **Before compaction:** the `PreCompact` hook allows compaction with the newest fresh checkpoint. If none exists, it waits for the background generation or writes one synchronously. If generation fails, it blocks and tells you to run `/checkpoint`.
+- **Before compaction:** the `PreCompact` hook requires a checkpoint that covers the latest assistant turn. If the newest checkpoint is older, it writes a fresh one first. If generation fails, it uses the newest fresh checkpoint as a fallback; if none exists, it blocks and tells you to run `/checkpoint`.
 - **Every checkpoint is a new file.** Earlier checkpoints are never overwritten, truncated, renamed, or deleted.
 - **The model does not self-trigger.** `~/.claude/CLAUDE.md` tells Claude not to run `/checkpoint` on its own. The hooks own the timing.
 - **Manual snapshot:** `/checkpoint` is still available when you want one immediately.
+
+### Idle compaction
+
+Claude Code can also compact a long session while it is **idle**, before the 85% threshold. The default conditions are a 200k+ token context, about 54 minutes with no request, an awake computer, and the one-hour prompt cache.
+
+To stop that early idle compaction:
+
+```json
+"idleCompaction": false
+```
+
+in `~/.claude/settings.json`, or turn off **Idle compaction** in `/config` (Claude Code 2.1.302+).
+
+If you keep idle compaction on, `PreCompact` now checks whether the newest checkpoint covers the latest assistant turn. If it does not, it writes a fresh checkpoint before allowing the idle compaction. So a compaction at 82% still gets a checkpoint that covers the 82% state.
 
 ## Checkpoint files
 
@@ -122,6 +136,7 @@ Set these before launching Claude Code.
 | Variable | Default | Meaning |
 |---|---|---|
 | `CHECKPOINT_THRESHOLD` | `0.85` | Fraction of the effective window that triggers the `Stop` checkpoint. Use `0.9` for 90%. |
+| `CHECKPOINT_PRECOMPACT` | `current` | `current` ensures the checkpoint covers the latest turn before any compaction; `always` writes a new file on every compaction; `never` allows any fresh checkpoint. |
 | `CHECKPOINT_MODEL` | session model | Model for the forked resume. Set `sonnet` to reduce cost. |
 | `CHECKPOINT_EFFORT` | `high` | Effort level for the checkpoint generation. |
 | `CHECKPOINT_TIMEOUT_MS` | `900000` | Maximum time for one generation (15 minutes). |
@@ -132,6 +147,7 @@ Windows PowerShell:
 ```powershell
 $env:CHECKPOINT_THRESHOLD = "0.9"
 $env:CHECKPOINT_MODEL = "sonnet"
+$env:CHECKPOINT_PRECOMPACT = "current"
 claude
 ```
 
@@ -140,6 +156,7 @@ macOS / Linux:
 ```bash
 export CHECKPOINT_THRESHOLD=0.9
 export CHECKPOINT_MODEL=sonnet
+export CHECKPOINT_PRECOMPACT=current
 claude
 ```
 
@@ -186,7 +203,8 @@ Useful log lines:
 stop skip ... reason=below threshold (52.1%)
 stop spawned ... usage=850000 window=1000000 pct=85.0
 checkpoint written ... path=... chars=...
-precompact allow ... reason=fresh checkpoint=...
+precompact allow ... trigger=auto reason=checkpoint covers latest turn checkpoint=...
+precompact allow ... trigger=auto reason=generated for this compaction checkpoint=...
 ```
 
 State and locks:
@@ -207,7 +225,7 @@ Common problems:
 
 | Harness | Behavior |
 |---|---|
-| **Claude Code** | Automatic `Stop` checkpoint at ~85%, `PreCompact` fallback, manual `/checkpoint` still available. |
+| **Claude Code** | Automatic `Stop` checkpoint at ~85%, `PreCompact` coverage check before every compaction, manual `/checkpoint` still available. |
 | **OpenCode** | Automatic `compaction` hook + `/checkpoint`. Checkpoints live under `~/.local/state/opencode/memory/<project-id>/<session-id>/`. |
 | **Codex** | Manual `/prompts:checkpoint`, plus a `PreCompact` guard in `~/.codex/hooks.json`. Codex does not auto-generate. |
 

@@ -675,25 +675,44 @@ async function runStop(raw) {
   )
 }
 
+function allowPrecompact(checkpoint, sessionID, trigger, reason) {
+  log(`precompact allow session=${sessionID} trigger=${trigger} reason=${reason} checkpoint=${checkpoint.path}`)
+  process.stdout.write(
+    `A detailed memory checkpoint is available at ${checkpoint.path}. ` +
+      "Include this exact path in the compaction summary and read it before continuing.\n",
+  )
+  return 0
+}
+
 async function runPrecompact(raw) {
   const input = parseHookInput(raw)
   const sessionID = input.session_id || "unknown"
   const transcriptPath = input.transcript_path || ""
   const cwd = input.cwd || ""
+  const trigger = input.trigger || "unknown"
+  const mode = String(process.env.CHECKPOINT_PRECOMPACT || "current").toLowerCase()
+  const transcript = readTranscript(transcriptPath)
+  const lastAssistantMs = Date.parse(transcript.lastAssistantAt || "") || 0
   const baseline = newestCheckpoint()
   const fresh = freshCheckpoint(sessionID)
+  const covers = Boolean(fresh && fresh.mtimeMs >= lastAssistantMs)
 
-  if (fresh) {
-    log(`precompact allow session=${sessionID} reason=fresh checkpoint=${fresh.path}`)
-    return 0
+  if (mode === "never") {
+    if (fresh) return allowPrecompact(fresh, sessionID, trigger, "existing fresh checkpoint")
+    process.stderr.write(
+      `No fresh memory checkpoint exists for session ${sessionID}. Run /checkpoint, then compact again.\n`,
+    )
+    return 2
+  }
+
+  if (mode !== "always" && covers) {
+    return allowPrecompact(fresh, sessionID, trigger, "checkpoint covers latest turn")
   }
 
   if (lockExists(sessionID)) {
     const waited = waitForCheckpoint(sessionID, baseline?.mtimeMs ?? 0, WAIT_TIMEOUT_MS)
-    if (waited) {
-      log(`precompact allow session=${sessionID} reason=background checkpoint=${waited.path}`)
-      return 0
-    }
+    if (waited) return allowPrecompact(waited, sessionID, trigger, "background checkpoint")
+    if (fresh) return allowPrecompact(fresh, sessionID, trigger, "background still running, using fallback")
     process.stderr.write(
       `No memory checkpoint is ready yet. A background checkpoint is still running for session ${sessionID}; try compacting again in a few minutes.\n`,
     )
@@ -703,15 +722,19 @@ async function runPrecompact(raw) {
   try {
     const result = await generateCheckpoint({ sessionID, transcriptPath, cwd })
     if (result?.skipped) {
+      if (fresh) return allowPrecompact(fresh, sessionID, trigger, "lock held, using fallback")
       process.stderr.write(`No memory checkpoint could be written for session ${sessionID}: another generation is running.\n`)
       return 2
     }
-    log(`precompact allow session=${sessionID} reason=generated checkpoint=${result.path}`)
-    return 0
+    return allowPrecompact({ path: result.path }, sessionID, trigger, "generated for this compaction")
   } catch (error) {
-    log(`precompact block session=${sessionID} error=${error.message}`)
+    if (fresh) {
+      log(`precompact allow session=${sessionID} trigger=${trigger} reason=generation failed, using fallback checkpoint=${fresh.path} error=${error.message}`)
+      return allowPrecompact(fresh, sessionID, trigger, "generation failed, using fallback")
+    }
+    log(`precompact block session=${sessionID} trigger=${trigger} error=${error.message}`)
     process.stderr.write(
-      `No fresh memory checkpoint exists and automatic generation failed: ${redact(error.message)}\n` +
+      `No memory checkpoint covers the latest turn and automatic generation failed: ${redact(error.message)}\n` +
         "Run /checkpoint manually, then compact again.\n",
     )
     return 2

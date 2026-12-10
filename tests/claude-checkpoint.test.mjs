@@ -192,7 +192,8 @@ test("precompact allows a fresh checkpoint that covers the last assistant turn",
   const transcript = makeTranscript(home, 500_000, new Date(Date.now() - 60_000).toISOString())
   const result = cli(home, ["precompact"], JSON.stringify({ session_id: "ses_fresh", transcript_path: transcript, cwd: home }))
   assert.equal(result.status, 0)
-  assert.equal(result.stdout, "")
+  assert.match(result.stdout, /A detailed memory checkpoint is available at/)
+  assert.match(result.stdout, /checkpoint_abc_20261210T130000\.000Z\.md/)
 })
 
 test("precompact generates when no checkpoint exists", () => {
@@ -203,7 +204,7 @@ test("precompact generates when no checkpoint exists", () => {
     CHECKPOINT_CLAUDE_BIN: fake,
   })
   assert.equal(result.status, 0)
-  assert.equal(result.stdout, "")
+  assert.match(result.stdout, /A detailed memory checkpoint is available at/)
   const files = readdirSync(join(home, "checkpoints", "claude"))
   assert.ok(files.some((name) => /^checkpoint_nohead_/.test(name)))
 })
@@ -220,9 +221,54 @@ test("precompact blocks when generation fails and no checkpoint exists", () => {
   assert.match(result.stderr, /automatic generation failed/)
 })
 
-test("precompact uses an existing fresh checkpoint instead of regenerating", () => {
+test("idle compaction gets a fresh checkpoint when the existing one is older than the latest turn", () => {
   const home = makeHome()
-  const checkpoint = join(home, "checkpoints", "claude", "checkpoint_abc_20261210T130000.000Z.md")
+  const oldCheckpoint = join(home, "checkpoints", "claude", "checkpoint_old_20261210T130000.000Z.md")
+  writeFileSync(oldCheckpoint, "x".repeat(2000))
+  const old = new Date(Date.now() - 10 * 60_000)
+  utimesSync(oldCheckpoint, old, old)
+  const transcript = makeTranscript(home, 820_000, new Date().toISOString())
+  const fake = makeFakeClaude(home)
+  const result = cli(home, ["precompact"], JSON.stringify({
+    session_id: "ses_idle",
+    transcript_path: transcript,
+    cwd: home,
+    trigger: "auto",
+  }), {
+    CHECKPOINT_CLAUDE_BIN: fake,
+  })
+  assert.equal(result.status, 0)
+  assert.match(result.stdout, /A detailed memory checkpoint is available at/)
+  const files = readdirSync(join(home, "checkpoints", "claude"))
+  assert.equal(files.length, 2)
+  assert.ok(files.some((name) => name !== "checkpoint_old_20261210T130000.000Z.md"))
+})
+
+test("CHECKPOINT_PRECOMPACT=never allows an older fresh checkpoint without regenerating", () => {
+  const home = makeHome()
+  const checkpoint = join(home, "checkpoints", "claude", "checkpoint_old_20261210T130000.000Z.md")
+  writeFileSync(checkpoint, "x".repeat(2000))
+  const old = new Date(Date.now() - 10 * 60_000)
+  utimesSync(checkpoint, old, old)
+  const transcript = makeTranscript(home, 820_000, new Date().toISOString())
+  const fake = makeFakeClaude(home)
+  const result = cli(home, ["precompact"], JSON.stringify({
+    session_id: "ses_never",
+    transcript_path: transcript,
+    cwd: home,
+    trigger: "auto",
+  }), {
+    CHECKPOINT_CLAUDE_BIN: fake,
+    CHECKPOINT_PRECOMPACT: "never",
+  })
+  assert.equal(result.status, 0)
+  assert.match(result.stdout, /checkpoint_old_20261210T130000\.000Z\.md/)
+  assert.equal(readdirSync(join(home, "checkpoints", "claude")).length, 1)
+})
+
+test("precompact falls back to an older fresh checkpoint when generation fails", () => {
+  const home = makeHome()
+  const checkpoint = join(home, "checkpoints", "claude", "checkpoint_old_20261210T130000.000Z.md")
   writeFileSync(checkpoint, "x".repeat(2000))
   const old = new Date(Date.now() - 10 * 60_000)
   utimesSync(checkpoint, old, old)
@@ -233,7 +279,8 @@ test("precompact uses an existing fresh checkpoint instead of regenerating", () 
     FAKE_CLAUDE_FAIL: "1",
   })
   assert.equal(result.status, 0)
-  assert.equal(result.stdout, "")
+  assert.match(result.stdout, /checkpoint_old_20261210T130000\.000Z\.md/)
+  assert.match(readFileSync(join(home, "checkpoints.log"), "utf8"), /generation failed, using fallback/)
 })
 
 test("Stop logs a would-spawn decision without spawning when disabled", () => {
