@@ -69,13 +69,18 @@ if (isFresh(checkpoint)) {
   process.exit(0)
 }
 
+const reason =
+  `No fresh memory checkpoint in ${checkpointDir}. ` +
+  `Run ${command} to write a new checkpoint_<head>_<timestamp>.md file, then compact again. ` +
+  "Earlier checkpoints are kept; the guard reads the newest one."
 log(`block compaction session=${input.session_id ?? "unknown"} dir=${checkpointDir} newest=${checkpoint?.path ?? "none"}`)
-process.stdout.write(
-  JSON.stringify({
-    continue: false,
-    stopReason:
-      `No fresh memory checkpoint in ${checkpointDir}. ` +
-      `Run ${command} to write a new checkpoint_<head>_<timestamp>.md file, then compact again. ` +
-      "Earlier checkpoints are kept; the guard reads the newest one.",
-  }),
-)
+
+if (harness === "codex") {
+  // Codex uses the common hook schema: stop the turn with a reason.
+  process.stdout.write(JSON.stringify({ continue: false, stopReason: reason }))
+  process.exit(0)
+}
+
+// Claude Code blocks PreCompact with exit code 2 and the reason on stderr.
+process.stderr.write(`${reason}\n`)
+process.exit(2)

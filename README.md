@@ -62,13 +62,12 @@ The file name is `checkpoint_<full HEAD commit>_<ISO timestamp>.md`. The timesta
 
 ## Compaction guard
 
-Claude Code and Codex `PreCompact` hooks call `precompact.mjs`. It reads the newest `checkpoint*.md` in `~/.checkpoint-memory/checkpoints/<harness>/`. If no checkpoint exists, or the newest is older than 24 hours, the hook returns:
+Claude Code and Codex `PreCompact` hooks call `precompact.mjs`. It reads the newest `checkpoint*.md` in `~/.checkpoint-memory/checkpoints/<harness>/`. If no checkpoint exists, or the newest is older than 24 hours, the hook blocks:
 
-```json
-{ "continue": false, "stopReason": "No fresh memory checkpoint in ... Run /checkpoint ..." }
-```
+- **Claude Code:** exit code 2, with the reason on stderr.
+- **Codex:** `{"continue": false, "stopReason": "..."}`.
 
-That stops compaction before the context is replaced. Write the checkpoint, then compact again. The guard is a safety net, not a generator: it never calls a model and never deletes a checkpoint.
+The reason names the command to run (`/checkpoint` or `/prompts:checkpoint`). That stops compaction before the context is replaced. Write the checkpoint, then compact again. The guard is a safety net, not a generator: it never calls a model and never deletes a checkpoint.
 
 ## Why not one shared generator
 
