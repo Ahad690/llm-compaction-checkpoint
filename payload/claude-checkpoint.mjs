@@ -692,6 +692,11 @@ async function runPrecompact(raw) {
   const trigger = input.trigger || "unknown"
   const mode = String(process.env.CHECKPOINT_PRECOMPACT || "current").toLowerCase()
   const transcript = readTranscript(transcriptPath)
+  const isSubagent = /subagents/i.test(transcriptPath) || transcript.sidechain
+  if (isSubagent) {
+    log(`precompact skip session=${sessionID} trigger=${trigger} reason=subagent transcript`)
+    return 0
+  }
   const lastAssistantMs = Date.parse(transcript.lastAssistantAt || "") || 0
   const baseline = newestCheckpoint()
   const fresh = freshCheckpoint(sessionID)

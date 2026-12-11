@@ -66,6 +66,42 @@ function makeSettings(home, window = 1_000_000) {
   return path
 }
 
+function makeSubagentTranscript(home, usage = 850_000) {
+  const dir = join(home, "subagents")
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, "agent-test.jsonl")
+  const lines = [
+    JSON.stringify({
+      type: "user",
+      timestamp: "2026-12-10T13:00:00.000Z",
+      sessionId: "ses_main",
+      agentId: "agent-test",
+      isSidechain: true,
+      message: { role: "user", content: [{ type: "text", text: "subagent task" }] },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      timestamp: new Date().toISOString(),
+      sessionId: "ses_main",
+      agentId: "agent-test",
+      isSidechain: true,
+      message: {
+        role: "assistant",
+        model: "claude-opus-5-5",
+        usage: {
+          input_tokens: 0,
+          cache_read_input_tokens: usage,
+          cache_creation_input_tokens: 0,
+          output_tokens: 10,
+        },
+        content: [{ type: "text", text: "done" }],
+      },
+    }),
+  ]
+  writeFileSync(path, `${lines.join("\n")}\n`)
+  return path
+}
+
 function makeFakeClaude(home) {
   const path = join(home, "fake-claude.mjs")
   writeFileSync(
@@ -141,6 +177,35 @@ test("Stop triggers only at the threshold", () => {
   delete process.env.CHECKPOINT_HOME
   delete process.env.CHECKPOINT_CLAUDE_SETTINGS
   delete process.env.CHECKPOINT_THRESHOLD
+})
+
+test("Stop skips subagent transcripts", () => {
+  const home = makeHome()
+  const decision = decideStop({
+    sessionID: "ses_main",
+    transcriptPath: join(home, "subagents", "agent-test.jsonl"),
+    cwd: home,
+  })
+  assert.equal(decision.action, "skip")
+  assert.match(decision.reason, /subagent/)
+})
+
+test("precompact skips subagent transcripts", () => {
+  const home = makeHome()
+  const transcript = makeSubagentTranscript(home)
+  const fake = makeFakeClaude(home)
+  const result = cli(home, ["precompact"], JSON.stringify({
+    session_id: "ses_main",
+    transcript_path: transcript,
+    cwd: home,
+    trigger: "auto",
+  }), {
+    CHECKPOINT_CLAUDE_BIN: fake,
+  })
+  assert.equal(result.status, 0)
+  assert.equal(result.stdout, "")
+  assert.match(readFileSync(join(home, "checkpoints.log"), "utf8"), /reason=subagent transcript/)
+  assert.equal(readdirSync(join(home, "checkpoints", "claude")).length, 0)
 })
 
 test("generates a checkpoint in a background-style fork and redacts secrets", async () => {

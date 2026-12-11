@@ -51,6 +51,7 @@ You do **not** need to run `/checkpoint` yourself. At about 85% of the effective
 - **Before compaction:** the `PreCompact` hook requires a checkpoint that covers the latest assistant turn. If the newest checkpoint is older, it writes a fresh one first. If generation fails, it uses the newest fresh checkpoint as a fallback; if none exists, it blocks and tells you to run `/checkpoint`.
 - **Every checkpoint is a new file.** Earlier checkpoints are never overwritten, truncated, renamed, or deleted.
 - **The model does not self-trigger.** `~/.claude/CLAUDE.md` tells Claude not to run `/checkpoint` on its own. The hooks own the timing.
+- **Subagents:** the main checkpoint records every subagent's exact ID, task, status, and result in its Subagent Registry. Subagents are not individually checkpointed; their own transcripts stay under `~/.claude/projects/.../subagents/agent-<id>.jsonl` and can be resumed by ID.
 - **Manual snapshot:** `/checkpoint` is still available when you want one immediately.
 
 ### Idle compaction
@@ -282,6 +283,7 @@ The tests cover installation, idempotent hook merging, uninstall, the 85% thresh
 - Checkpoints are local Markdown files. Generating one sends the session context to Anthropic as part of the normal Claude call; no extra service is involved.
 - Redaction covers common token shapes, but it is best-effort. Review a checkpoint before sharing it.
 - Checkpoints accumulate. There is no automatic pruning; delete old files yourself if disk use matters.
+- Subagents are not separately checkpointed. The main checkpoint's Subagent Registry preserves their exact IDs, tasks, statuses, and results; each subagent transcript remains on disk and can be resumed by ID. Per-subagent checkpoints would multiply cost and are not enabled by default.
 - The guard checks the newest checkpoint in a per-harness directory. Claude checkpoint matching uses the session ID in the snapshot banner; legacy files without a banner can satisfy any session.
 - Claude Code hooks must be reviewed/trusted. Codex requires `/hooks` approval. Claude Code may prompt on first run.
 - The Node installer and the Claude hook are tested on Windows 11. The same Node path should work on macOS/Linux, but those platforms have not been tested here.
