@@ -65,6 +65,16 @@ test("the latest snapshot is replaced atomically on every checkpoint", async () 
   assert.match(await readCheckpoint(dir), /# second/)
 })
 
+test("archives a legacy snapshot that has no versioned copy", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "compaction-memory-"))
+  await writeFile(join(dir, "checkpoint.md"), "# legacy")
+  await writeLatestCheckpoint(dir, "# new")
+  assert.equal(await readFile(join(dir, "checkpoint.md"), "utf8"), "# new")
+  const history = await readdir(join(dir, "history"))
+  assert.equal(history.length, 1)
+  assert.equal(await readFile(join(dir, "history", history[0]), "utf8"), "# legacy")
+})
+
 test("metadata is written atomically", async () => {
   const dir = await mkdtemp(join(tmpdir(), "compaction-memory-"))
   await writeMetadata(dir, { sessionID: "ses_1", messages: 10 })

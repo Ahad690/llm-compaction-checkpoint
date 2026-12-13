@@ -254,6 +254,26 @@ test("generates a checkpoint in a background-style fork and redacts secrets", as
   process.env.FAKE_CLAUDE_ARGS = previousArgs
 })
 
+test("archives a legacy checkpoint.md before replacing it", async () => {
+  const home = makeHome()
+  const legacy = `# legacy checkpoint\n\n${"x".repeat(2000)}`
+  writeFileSync(join(home, "checkpoints", "claude", "checkpoint.md"), legacy)
+  const transcript = makeTranscript(home, 850_000)
+  const fake = makeFakeClaude(home)
+  const previousHome = process.env.CHECKPOINT_HOME
+  const previousBin = process.env.CHECKPOINT_CLAUDE_BIN
+  process.env.CHECKPOINT_HOME = home
+  process.env.CHECKPOINT_CLAUDE_BIN = fake
+  try {
+    await generateCheckpoint({ sessionID: "ses_legacy", transcriptPath: transcript, cwd: home })
+    const history = readdirSync(join(home, "checkpoints", "claude", "history"))
+    assert.ok(history.some((name) => readFileSync(join(home, "checkpoints", "claude", "history", name), "utf8") === legacy))
+  } finally {
+    process.env.CHECKPOINT_HOME = previousHome
+    process.env.CHECKPOINT_CLAUDE_BIN = previousBin
+  }
+})
+
 test("precompact allows a fresh checkpoint that covers the last assistant turn", () => {
   const home = makeHome()
   const checkpoint = join(home, "checkpoints", "claude", "checkpoint_abc_20261210T130000.000Z.md")

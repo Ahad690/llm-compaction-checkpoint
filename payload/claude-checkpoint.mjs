@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import {
   closeSync,
   existsSync,
@@ -262,6 +263,44 @@ function previousCheckpointText(sessionID) {
   } catch {
     return ""
   }
+}
+
+function hashText(text) {
+  return createHash("sha256").update(text).digest("hex")
+}
+
+function archiveLatestIfNeeded(dir, content, mtimeMs) {
+  const digest = hashText(content)
+  for (const checkpoint of listCheckpoints()) {
+    if (checkpoint.path === join(dir, "checkpoint.md")) continue
+    try {
+      if (hashText(readFileSync(checkpoint.path, "utf8")) === digest) return
+    } catch {
+      // Ignore unreadable candidates.
+    }
+  }
+
+  const history = join(dir, "history")
+  try {
+    for (const name of readdirSync(history)) {
+      if (!name.endsWith(".md")) continue
+      try {
+        if (hashText(readFileSync(join(history, name), "utf8")) === digest) return
+      } catch {
+        // Ignore unreadable history entries.
+      }
+    }
+  } catch {
+    // No history yet.
+  }
+
+  const stamp = new Date(mtimeMs).toISOString().replace(/[:.]/g, "-")
+  const target = join(history, `checkpoint-${stamp}.md`)
+  if (existsSync(target)) return
+  mkdirSync(history, { recursive: true })
+  const temp = `${target}.${process.pid}.tmp`
+  writeFileSync(temp, content, "utf8")
+  renameSync(temp, target)
 }
 
 function buildPrompt({ sessionID, cwd, head, checkpointPath, generatedAt }) {
@@ -571,6 +610,21 @@ export async function generateCheckpoint({ sessionID, transcriptPath, cwd, locke
 
     const latest = join(checkpointDir(), "checkpoint.md")
     let latestWritten = true
+    let previousLatest = ""
+    let previousLatestMtime = Date.now()
+    try {
+      previousLatest = readFileSync(latest, "utf8")
+      previousLatestMtime = statSync(latest).mtimeMs
+    } catch {
+      // No previous snapshot.
+    }
+    if (previousLatest && previousLatest !== content) {
+      try {
+        archiveLatestIfNeeded(checkpointDir(), previousLatest, previousLatestMtime)
+      } catch (error) {
+        log(`latest snapshot archive failed session=${sessionID} error=${error.message}`)
+      }
+    }
     try {
       const latestTemp = `${latest}.${process.pid}.tmp`
       writeFileSync(latestTemp, content, "utf8")

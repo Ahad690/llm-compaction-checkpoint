@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { appendFileSync, copyFileSync, readdirSync, renameSync, statSync } from "node:fs"
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -54,6 +55,56 @@ function isFresh(checkpoint) {
   return Boolean(checkpoint) && checkpoint.size >= 1024 && Date.now() - checkpoint.mtimeMs < 24 * 60 * 60 * 1000
 }
 
+function hashText(text) {
+  return createHash("sha256").update(text).digest("hex")
+}
+
+function archiveSnapshot(snapshot) {
+  let content
+  let info
+  try {
+    content = readFileSync(snapshot, "utf8")
+    info = statSync(snapshot)
+  } catch {
+    return
+  }
+  const digest = hashText(content)
+  try {
+    for (const name of readdirSync(checkpointDir)) {
+      if (!/^checkpoint_.*\.md$/i.test(name)) continue
+      try {
+        if (hashText(readFileSync(join(checkpointDir, name), "utf8")) === digest) return
+      } catch {
+        // Ignore unreadable candidates.
+      }
+    }
+  } catch {
+    // No checkpoint directory.
+  }
+  const history = join(checkpointDir, "history")
+  try {
+    for (const name of readdirSync(history)) {
+      if (!name.endsWith(".md")) continue
+      try {
+        if (hashText(readFileSync(join(history, name), "utf8")) === digest) return
+      } catch {
+        // Ignore unreadable history entries.
+      }
+    }
+  } catch {
+    // No history yet.
+  }
+  const stamp = new Date(info.mtimeMs).toISOString().replace(/[:.]/g, "-")
+  const target = join(history, `checkpoint-${stamp}.md`)
+  if (existsSync(target)) return
+  try {
+    mkdirSync(history, { recursive: true })
+    writeFileSync(target, content, "utf8")
+  } catch {
+    // Archiving is best-effort; never break the guard.
+  }
+}
+
 function syncLatestSnapshot(latest) {
   if (!latest) return
   const snapshot = join(checkpointDir, "checkpoint.md")
@@ -64,6 +115,7 @@ function syncLatestSnapshot(latest) {
   } catch {
     // Missing snapshot; create it.
   }
+  archiveSnapshot(snapshot)
   try {
     const temp = `${snapshot}.${process.pid}.tmp`
     copyFileSync(latest.path, temp)

@@ -92,6 +92,11 @@ The timestamp is ISO 8601 basic UTC, so there are no `:` or `-` characters in th
 
 `checkpoint.md` is the **stable latest snapshot**. It is rewritten atomically after every new versioned checkpoint, so agents can read it first without scanning timestamps or metadata. The versioned `checkpoint_<head>_<ISO>.md` files remain the immutable history. The OpenCode plugin does the same in each session directory, and Codex updates `checkpoint.md` after `/prompts:checkpoint` (with a guard sync as a fallback).
 
+When `checkpoint.md` is replaced, the prior content is preserved:
+
+- If it matches an existing versioned checkpoint, that versioned file remains the permanent record; no duplicate is written.
+- If it is a legacy or manually edited snapshot with no versioned copy, it is archived to `history/checkpoint-<timestamp>.md` before replacement.
+
 Shared state:
 
 ```text

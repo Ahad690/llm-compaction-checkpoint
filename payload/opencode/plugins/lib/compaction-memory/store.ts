@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 
@@ -89,11 +89,61 @@ export async function writeCheckpoint(path: string, markdown: string): Promise<{
 
 export async function writeLatestCheckpoint(dir: string, markdown: string): Promise<string> {
   const target = join(dir, "checkpoint.md")
+  let previous = ""
+  let previousMtime = Date.now()
+  try {
+    previous = await readFile(target, "utf8")
+    previousMtime = (await stat(target)).mtimeMs
+  } catch {
+    // No previous snapshot.
+  }
+  if (previous && previous !== markdown) {
+    try {
+      await archiveSnapshotIfNeeded(dir, previous, previousMtime)
+    } catch (error) {
+      await logFailure(dir, error)
+    }
+  }
   await mkdir(dir, { recursive: true })
   const temp = `${target}.${randomUUID()}.tmp`
   await writeFile(temp, markdown, { encoding: "utf8", mode: 0o600 })
   await rename(temp, target)
   return target
+}
+
+async function archiveSnapshotIfNeeded(dir: string, content: string, mtimeMs: number): Promise<void> {
+  const digest = createHash("sha256").update(content).digest("hex")
+  const versioned = await listCheckpoints(dir)
+  for (const path of versioned) {
+    if (path === join(dir, "checkpoint.md")) continue
+    try {
+      if (createHash("sha256").update(await readFile(path, "utf8")).digest("hex") === digest) return
+    } catch {
+      // Ignore unreadable candidates.
+    }
+  }
+
+  const history = join(dir, "history")
+  try {
+    for (const name of await readdir(history)) {
+      if (!name.endsWith(".md")) continue
+      try {
+        if (createHash("sha256").update(await readFile(join(history, name), "utf8")).digest("hex") === digest) return
+      } catch {
+        // Ignore unreadable history entries.
+      }
+    }
+  } catch {
+    // No history yet.
+  }
+
+  const stamp = new Date(mtimeMs).toISOString().replace(/[:.]/g, "-")
+  const target = join(history, `checkpoint-${stamp}.md`)
+  if (existsSync(target)) return
+  await mkdir(history, { recursive: true })
+  const temp = `${target}.${randomUUID()}.tmp`
+  await writeFile(temp, content, { encoding: "utf8", mode: 0o600 })
+  await rename(temp, target)
 }
 
 export async function writeMetadata(dir: string, value: unknown): Promise<void> {
