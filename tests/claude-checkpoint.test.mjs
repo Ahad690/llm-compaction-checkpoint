@@ -233,6 +233,10 @@ test("generates a checkpoint in a background-style fork and redacts secrets", as
   assert.match(text, /\[REDACTED:openai\]/)
   assert.ok(text.length > 1024)
 
+  const latest = join(home, "checkpoints", "claude", "checkpoint.md")
+  assert.ok(existsSync(latest))
+  assert.equal(readFileSync(latest, "utf8"), text)
+
   const args = JSON.parse(readFileSync(argsFile, "utf8"))
   assert.ok(args.includes("--resume"))
   assert.ok(args.includes("ses_test"))
@@ -305,8 +309,9 @@ test("idle compaction gets a fresh checkpoint when the existing one is older tha
   assert.equal(result.status, 0)
   assert.match(result.stdout, /A detailed memory checkpoint is available at/)
   const files = readdirSync(join(home, "checkpoints", "claude"))
-  assert.equal(files.length, 2)
-  assert.ok(files.some((name) => name !== "checkpoint_old_20261210T130000.000Z.md"))
+  const versioned = files.filter((name) => /^checkpoint_.*\.md$/.test(name))
+  assert.equal(versioned.length, 2)
+  assert.ok(files.includes("checkpoint.md"))
 })
 
 test("CHECKPOINT_PRECOMPACT=never allows an older fresh checkpoint without regenerating", () => {

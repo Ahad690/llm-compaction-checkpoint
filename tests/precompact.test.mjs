@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { copyFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -54,6 +54,19 @@ test("still accepts a fresh legacy checkpoint.md", () => {
   const result = run(home)
   assert.equal(result.status, 0)
   assert.equal(result.stdout, "")
+})
+
+test("updates checkpoint.md to the newest versioned checkpoint", () => {
+  const home = setup()
+  const snapshot = join(home, "checkpoints", "claude", "checkpoint.md")
+  writeFileSync(snapshot, "old")
+  const old = new Date(Date.now() - 2 * 60_000)
+  utimesSync(snapshot, old, old)
+  const newest = join(home, "checkpoints", "claude", "checkpoint_abc1234_20261213T000000.000Z.md")
+  writeFileSync(newest, "x".repeat(2000))
+  const result = run(home)
+  assert.equal(result.status, 0)
+  assert.equal(readFileSync(snapshot, "utf8"), "x".repeat(2000))
 })
 
 test("blocks when the newest checkpoint is stale", () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdtemp, readFile, readdir, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
-import { checkpointDir, checkpointFileName, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeMetadata } from "../store.ts"
+import { checkpointDir, checkpointFileName, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeLatestCheckpoint, writeMetadata } from "../store.ts"
 
 test("checkpoint names end with the full head commit and an ISO timestamp", () => {
   const head = "318981a9639d8f4480c766a69a8a02de1238ef00"
@@ -47,6 +47,22 @@ test("a repeated name gets a suffix instead of overwriting the earlier file", as
   assert.notEqual(second, first)
   await writeCheckpoint(second, "# second")
   assert.equal(await readFile(first, "utf8"), "# first")
+})
+
+test("the latest snapshot is replaced atomically on every checkpoint", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "compaction-memory-"))
+  const first = await nextCheckpointPath(dir, "abc1234", new Date("2026-12-10T00:00:00Z"))
+  await writeCheckpoint(first, "# first")
+  await writeLatestCheckpoint(dir, "# first")
+  assert.equal(await readFile(join(dir, "checkpoint.md"), "utf8"), "# first")
+
+  const second = await nextCheckpointPath(dir, "abc1234", new Date("2026-12-10T01:00:00Z"))
+  await writeCheckpoint(second, "# second")
+  await writeLatestCheckpoint(dir, "# second")
+  assert.equal(await readFile(join(dir, "checkpoint.md"), "utf8"), "# second")
+  assert.equal(await readFile(first, "utf8"), "# first")
+  assert.equal(await readFile(second, "utf8"), "# second")
+  assert.match(await readCheckpoint(dir), /# second/)
 })
 
 test("metadata is written atomically", async () => {

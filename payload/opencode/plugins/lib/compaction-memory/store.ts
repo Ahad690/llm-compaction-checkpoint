@@ -87,6 +87,15 @@ export async function writeCheckpoint(path: string, markdown: string): Promise<{
   return { path }
 }
 
+export async function writeLatestCheckpoint(dir: string, markdown: string): Promise<string> {
+  const target = join(dir, "checkpoint.md")
+  await mkdir(dir, { recursive: true })
+  const temp = `${target}.${randomUUID()}.tmp`
+  await writeFile(temp, markdown, { encoding: "utf8", mode: 0o600 })
+  await rename(temp, target)
+  return target
+}
+
 export async function writeMetadata(dir: string, value: unknown): Promise<void> {
   await mkdir(dir, { recursive: true })
   const target = join(dir, "metadata.json")

@@ -563,16 +563,29 @@ export async function generateCheckpoint({ sessionID, transcriptPath, cwd, locke
     const body = cleaned.startsWith("<!-- checkpoint-memory:snapshot -->")
       ? cleaned
       : snapshotBanner(sessionID, generatedAt) + cleaned
+    const content = body.endsWith("\n") ? body : `${body}\n`
     mkdirSync(checkpointDir(), { recursive: true })
     const temp = `${target}.${process.pid}.tmp`
-    writeFileSync(temp, body.endsWith("\n") ? body : `${body}\n`, "utf8")
+    writeFileSync(temp, content, "utf8")
     renameSync(temp, target)
+
+    const latest = join(checkpointDir(), "checkpoint.md")
+    let latestWritten = true
+    try {
+      const latestTemp = `${latest}.${process.pid}.tmp`
+      writeFileSync(latestTemp, content, "utf8")
+      renameSync(latestTemp, latest)
+    } catch (error) {
+      latestWritten = false
+      log(`latest snapshot write failed session=${sessionID} error=${error.message}`)
+    }
 
     const transcript = readTranscript(transcriptPath)
     updateState(sessionID, {
       status: "done",
       lastCheckpointAt: generatedAt,
       lastCheckpointPath: target,
+      latestCheckpointPath: latestWritten ? latest : undefined,
       contextTokens: transcript.usage,
       contextWindow: contextWindow(transcript.model),
       model: transcript.model,

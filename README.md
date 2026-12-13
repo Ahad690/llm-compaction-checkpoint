@@ -49,7 +49,7 @@ You do **not** need to run `/checkpoint` yourself. At about 85% of the effective
 
 - **At ~85% of the effective auto-compact window:** the `Stop` hook runs after a turn, reads the transcript's last usage, and spawns a detached background checkpoint. For example, 850k of a 1M window, or 340k of a 400k window. The main session keeps running.
 - **Before compaction:** the `PreCompact` hook requires a checkpoint that covers the latest assistant turn. If the newest checkpoint is older, it writes a fresh one first. If generation fails, it uses the newest fresh checkpoint as a fallback; if none exists, it blocks and tells you to run `/checkpoint`.
-- **Every checkpoint is a new file.** Earlier checkpoints are never overwritten, truncated, renamed, or deleted.
+- **Every versioned checkpoint is a new file.** Earlier versioned checkpoints are never overwritten, truncated, renamed, or deleted. `checkpoint.md` is updated to the same content after every run so it always points at the latest snapshot.
 - **The model does not self-trigger.** `~/.claude/CLAUDE.md` tells Claude not to run `/checkpoint` on its own. The hooks own the timing.
 - **Subagents:** the main checkpoint records every subagent's exact ID, task, status, and result in its Subagent Registry. Subagents are not individually checkpointed; their own transcripts stay under `~/.claude/projects/.../subagents/agent-<id>.jsonl` and can be resumed by ID.
 - **Manual snapshot:** `/checkpoint` is still available when you want one immediately.
@@ -90,7 +90,7 @@ checkpoint_392009124ed964f6ba2b8da2e0762e6b5dd5b8c1_20261210T134048.432Z.md
 
 The timestamp is ISO 8601 basic UTC, so there are no `:` or `-` characters in the time. If the session directory is not a git repository, `<head>` is `nohead`.
 
-A legacy `checkpoint.md` from an older install is still read, but new checkpoints use the versioned name.
+`checkpoint.md` is the **stable latest snapshot**. It is rewritten atomically after every new versioned checkpoint, so agents can read it first without scanning timestamps or metadata. The versioned `checkpoint_<head>_<ISO>.md` files remain the immutable history. The OpenCode plugin does the same in each session directory, and Codex updates `checkpoint.md` after `/prompts:checkpoint` (with a guard sync as a fallback).
 
 Shared state:
 
@@ -105,9 +105,24 @@ Shared state:
 ├── state/
 ├── locks/
 └── checkpoints/
+    ├── claude/checkpoint.md
     ├── claude/checkpoint_<head>_<ISO>.md
+    ├── codex/checkpoint.md
     └── codex/checkpoint_<head>_<ISO>.md
 ```
+
+OpenCode keeps the same pair under `~/.local/state/opencode/memory/<project-id>/<session-id>/`.
+
+### Repair existing snapshots
+
+If a `checkpoint.md` is stale from an older install, repair every harness at once:
+
+```sh
+node scripts/sync-latest-checkpoint.mjs          # dry run
+node scripts/sync-latest-checkpoint.mjs --apply  # write the snapshots
+```
+
+The repair copies the newest versioned checkpoint to `checkpoint.md`. If an old snapshot exists, it is preserved in `history/checkpoint-<timestamp>.md` before being replaced.
 
 ## How the Claude background checkpoint works
 
@@ -210,12 +225,14 @@ precompact allow ... trigger=auto reason=generated for this compaction checkpoin
 
 State and locks:
 
-- `~/.checkpoint-memory/state/<session-id>.json` — last attempt, status, checkpoint path, usage.
+- `~/.checkpoint-memory/state/<session-id>.json` — last attempt, status, checkpoint path, usage, and `latestCheckpointPath` when a snapshot was written.
+- OpenCode's `metadata.json` — `checkpointPath` points at the immutable versioned file; `latestCheckpointPath` points at `checkpoint.md`.
 - `~/.checkpoint-memory/locks/<session-id>.lock` — a generation is in progress. Locks older than 30 minutes are treated as stale.
 
 Common problems:
 
 - **`/hooks` does not show the new hooks:** restart Claude Code and approve them. Some versions hot-reload `settings.json`; others need a restart.
+- **`checkpoint.md` is older than the newest versioned file:** run `node scripts/sync-latest-checkpoint.mjs --apply`. This is only needed for snapshots created before the latest-copy write was installed.
 - **No checkpoint at 85%:** check `checkpoints.log`. Confirm the Stop hook is trusted, the session is not a subagent, and `CHECKPOINT_THRESHOLD` is what you expect.
 - **Compaction says a background checkpoint is still running:** wait a few minutes and compact again. `PreCompact` waits up to 10 minutes by default.
 - **Generation failed:** run `/checkpoint` manually, then compact. Check `checkpoints.log` and `state/<session-id>.json` for the error.
@@ -271,10 +288,10 @@ This removes the installed hooks, command files, and marked recovery block. **Ch
 ## Verify
 
 ```sh
-node --test tests/install.test.mjs tests/precompact.test.mjs tests/claude-checkpoint.test.mjs
+node --test tests/install.test.mjs tests/precompact.test.mjs tests/claude-checkpoint.test.mjs tests/sync-latest.test.mjs
 ```
 
-The tests cover installation, idempotent hook merging, uninstall, the 85% threshold, checkpoint generation with a fake Claude binary, redaction, and the PreCompact allow/block paths.
+The tests cover installation, idempotent hook merging, uninstall, the 85% threshold, checkpoint generation with a fake Claude binary, redaction, PreCompact coverage/allow/block paths, subagent skipping, and stale-snapshot repair.
 
 ## Limits and privacy
 

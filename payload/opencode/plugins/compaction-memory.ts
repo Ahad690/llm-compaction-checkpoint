@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { serializeMessages } from "./lib/compaction-memory/serialize.ts"
 import { extractRegistries, formatRegistries } from "./lib/compaction-memory/registry.ts"
 import { buildCheckpointPrompt, buildSummaryPrompt, loadPrompt } from "./lib/compaction-memory/prompt.ts"
-import { checkpointDir, latestCheckpointPath, logFailure, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
+import { checkpointDir, latestCheckpointPath, logFailure, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeLatestCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
 import { snapshotBanner, stripSnapshotBanner } from "./lib/compaction-memory/snapshot.ts"
 
 const CHECKPOINT_TIMEOUT_MS = 15 * 60_000
@@ -107,7 +107,15 @@ async function writeSessionCheckpoint(
     throw error
   })
 
-  await writeCheckpoint(checkpointPath, snapshotBanner(generatedAt, messageCount) + (checkpoint.endsWith("\n") ? checkpoint : `${checkpoint}\n`))
+  const body = snapshotBanner(generatedAt, messageCount) + (checkpoint.endsWith("\n") ? checkpoint : `${checkpoint}\n`)
+  await writeCheckpoint(checkpointPath, body)
+  let latestPath = join(dir, "checkpoint.md")
+  try {
+    await writeLatestCheckpoint(dir, body)
+  } catch (error) {
+    latestPath = ""
+    await logFailure(dir, error)
+  }
   await writeMetadata(dir, {
     sessionID: input.sessionID,
     projectID: projectID(info, ctx),
@@ -117,6 +125,7 @@ async function writeSessionCheckpoint(
     characters: checkpoint.length,
     head,
     checkpointPath,
+    latestCheckpointPath: latestPath || undefined,
     generatedAt,
     updatedAt: generatedAt,
   })

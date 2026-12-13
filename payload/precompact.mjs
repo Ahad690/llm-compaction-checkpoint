@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, readdirSync, statSync } from "node:fs"
+import { appendFileSync, copyFileSync, readdirSync, renameSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -54,6 +54,25 @@ function isFresh(checkpoint) {
   return Boolean(checkpoint) && checkpoint.size >= 1024 && Date.now() - checkpoint.mtimeMs < 24 * 60 * 60 * 1000
 }
 
+function syncLatestSnapshot(latest) {
+  if (!latest) return
+  const snapshot = join(checkpointDir, "checkpoint.md")
+  if (latest.path === snapshot) return
+  try {
+    const current = statSync(snapshot)
+    if (current.mtimeMs >= latest.mtimeMs) return
+  } catch {
+    // Missing snapshot; create it.
+  }
+  try {
+    const temp = `${snapshot}.${process.pid}.tmp`
+    copyFileSync(latest.path, temp)
+    renameSync(temp, snapshot)
+  } catch {
+    // Snapshot is best-effort; never break the guard.
+  }
+}
+
 const raw = await readStdin()
 let input = {}
 try {
@@ -64,6 +83,7 @@ try {
 }
 
 const checkpoint = newestCheckpoint()
+syncLatestSnapshot(checkpoint)
 if (isFresh(checkpoint)) {
   log(`allow compaction session=${input.session_id ?? "unknown"} checkpoint=${checkpoint.path}`)
   process.exit(0)

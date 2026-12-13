@@ -44,8 +44,9 @@ test("installs all three adapters and merges each hook once", () => {
   ]) {
     const text = readFileSync(prompt, "utf8")
     assert.match(text, /checkpoint_<head>_<timestamp>\.md/)
-    assert.match(text, /Never overwrite, truncate, rename, or delete an existing checkpoint/)
-    assert.match(text, /Every run creates a new file/)
+    assert.match(text, /Never overwrite, truncate, rename, or delete an existing versioned checkpoint/)
+    assert.match(text, /Every run creates a new versioned file/)
+    assert.match(text, /copy the same content byte-for-byte to `checkpoint\.md`/)
   }
 
   const claudePrecompact = hookGroups(join(home, ".claude", "settings.json"), "PreCompact")
