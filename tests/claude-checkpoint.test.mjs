@@ -274,6 +274,49 @@ test("archives a legacy checkpoint.md before replacing it", async () => {
   }
 })
 
+test("SessionStart injects the newest checkpoint recovery manifest", () => {
+  const home = makeHome()
+  const checkpoint = join(home, "checkpoints", "claude", "checkpoint_abc_20261214T000000.000Z.md")
+  writeFileSync(
+    checkpoint,
+    [
+      "<!-- checkpoint-memory:snapshot -->",
+      "> **Snapshot, not live state.** Generated 2026-12-14T00:00:00.000Z from session ses_test.",
+      "",
+      "# Checkpoint",
+      "",
+      "## 19. Post-Compaction Recovery Manifest",
+      "1. Read the ledger.",
+      "2. Resume subagent a123.",
+      "",
+      "## 20. Final Checkpoint Audit",
+      "- done",
+      "x".repeat(2000),
+    ].join("\n"),
+  )
+  const result = cli(home, ["session-start"], JSON.stringify({
+    session_id: "ses_test",
+    source: "compact",
+  }))
+  assert.equal(result.status, 0)
+  const output = JSON.parse(result.stdout)
+  assert.equal(output.hookSpecificOutput.hookEventName, "SessionStart")
+  assert.match(output.hookSpecificOutput.additionalContext, /checkpoint_abc_20261214T000000\.000Z\.md/)
+  assert.match(output.hookSpecificOutput.additionalContext, /Read the ledger/)
+  assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /Final Checkpoint Audit/)
+})
+
+test("SessionStart reports when no checkpoint exists", () => {
+  const home = makeHome()
+  const result = cli(home, ["session-start"], JSON.stringify({
+    session_id: "ses_none",
+    source: "compact",
+  }))
+  assert.equal(result.status, 0)
+  const output = JSON.parse(result.stdout)
+  assert.match(output.hookSpecificOutput.additionalContext, /No memory checkpoint exists/)
+})
+
 test("precompact allows a fresh checkpoint that covers the last assistant turn", () => {
   const home = makeHome()
   const checkpoint = join(home, "checkpoints", "claude", "checkpoint_abc_20261210T130000.000Z.md")

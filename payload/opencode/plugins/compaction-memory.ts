@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { serializeMessages } from "./lib/compaction-memory/serialize.ts"
 import { extractRegistries, formatRegistries } from "./lib/compaction-memory/registry.ts"
 import { buildCheckpointPrompt, buildSummaryPrompt, loadPrompt } from "./lib/compaction-memory/prompt.ts"
+import { buildRecoveryBlock } from "./lib/compaction-memory/recovery.ts"
 import { checkpointDir, latestCheckpointPath, logFailure, memoryRoot, nextCheckpointPath, readCheckpoint, writeCheckpoint, writeLatestCheckpoint, writeMetadata } from "./lib/compaction-memory/store.ts"
 import { snapshotBanner, stripSnapshotBanner } from "./lib/compaction-memory/snapshot.ts"
 
@@ -129,6 +130,16 @@ async function writeSessionCheckpoint(
     generatedAt,
     updatedAt: generatedAt,
   })
+
+  try {
+    await ctx.session.instructions.entry.put({
+      sessionID: input.sessionID,
+      key: "checkpoint-memory",
+      value: buildRecoveryBlock(latestPath || checkpointPath, checkpoint),
+    })
+  } catch (error) {
+    await logFailure(dir, error)
+  }
 
   return { dir, path: checkpointPath, checkpoint, registry, messageCount, generatedAt }
 }

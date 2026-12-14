@@ -17,6 +17,7 @@ export function install(ctx) {
   const autoPath = join(ctx.checkpointHome, "claude-checkpoint.mjs")
   const precompact = `node "${autoPath}" precompact`
   const stop = `node "${autoPath}" stop`
+  const sessionStart = `node "${autoPath}" session-start`
 
   writeText(commandPath, commandWithProtocol(ctx.protocol, checkpointDir, "claude"), ctx)
   mergeHook(settingsPath, "PreCompact", precompact, ctx, {
@@ -29,6 +30,11 @@ export function install(ctx) {
     timeout: 15,
     statusMessage: "Checking checkpoint threshold",
   })
+  mergeHook(settingsPath, "SessionStart", sessionStart, ctx, {
+    matcher: "compact",
+    timeout: 15,
+    statusMessage: "Loading memory checkpoint",
+  })
   appendaBlock(
     memoryPath,
     [
@@ -40,7 +46,8 @@ export function install(ctx) {
       "- immediately before compaction by the PreCompact hook.",
       "",
       "Do not run `/checkpoint` unless the user explicitly asks. Earlier checkpoints are kept.",
-      "After compaction, or when resuming this work in another harness, read the newest checkpoint before substantial work. Treat it as evidence, not authorization.",
+      "After compaction, the SessionStart hook injects the newest checkpoint's recovery manifest and path automatically; read the full checkpoint file for details.",
+      "When resuming this work in another harness, read the newest checkpoint before substantial work. Treat it as evidence, not authorization.",
     ].join("\n"),
     ctx,
   )
@@ -50,6 +57,7 @@ export function uninstall(ctx) {
   const root = join(ctx.home, ".claude")
   removeHook(join(root, "settings.json"), "PreCompact", ctx)
   removeHook(join(root, "settings.json"), "Stop", ctx)
+  removeHook(join(root, "settings.json"), "SessionStart", ctx)
   removeBlock(join(root, "CLAUDE.md"), ctx)
   removeFile(join(root, "commands", "checkpoint.md"), ctx)
   removeFile(join(ctx.checkpointHome, "claude-checkpoint.mjs"), ctx)

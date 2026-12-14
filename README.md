@@ -40,8 +40,8 @@ The universal installer is `node scripts/install.mjs`; `install.ps1` is the Wind
 
 1. Restart Claude Code, or open a new session.
 2. Run `/hooks`.
-3. Approve the `Stop` and `PreCompact` hooks if Claude asks.
-4. Confirm both hooks are listed.
+3. Approve the `Stop`, `PreCompact`, and `SessionStart` hooks if Claude asks.
+4. Confirm all three are listed.
 
 You do **not** need to run `/checkpoint` yourself. At about 85% of the effective auto-compact window the `Stop` hook writes a checkpoint in the background. `PreCompact` checks that the checkpoint covers the latest turn and writes one first if needed.
 
@@ -53,6 +53,15 @@ You do **not** need to run `/checkpoint` yourself. At about 85% of the effective
 - **The model does not self-trigger.** `~/.claude/CLAUDE.md` tells Claude not to run `/checkpoint` on its own. The hooks own the timing.
 - **Subagents:** the main checkpoint records every subagent's exact ID, task, status, and result in its Subagent Registry. Subagents are not individually checkpointed; their own transcripts stay under `~/.claude/projects/.../subagents/agent-<id>.jsonl` and can be resumed by ID.
 - **Manual snapshot:** `/checkpoint` is still available when you want one immediately.
+
+### Automatic recovery context after compaction
+
+A hook cannot force a specific tool call, but it can put the checkpoint’s recovery manifest directly into the new context:
+
+- **Claude Code:** a `SessionStart` hook with matcher `compact` fires after compaction and injects `hookSpecificOutput.additionalContext` at the start of the new context. The block contains the `checkpoint.md` path and the checkpoint’s **Post-Compaction Recovery Manifest**.
+- **OpenCode:** after each checkpoint, the plugin writes a session instruction entry keyed `checkpoint-memory`. OpenCode renders it as a `<context key="checkpoint-memory">` block in the session instructions, so the next and later requests see it automatically.
+
+This is the closest practical equivalent to Claude Code automatically reading `CLAUDE.md`: the key recovery state is already in context, and the full checkpoint file is one `Read` away. The injected block is capped (10,000 chars for Claude, 8,000 for OpenCode), so it carries the recovery manifest rather than re-sending a 50 KB checkpoint on every request.
 
 ### Idle compaction
 
@@ -248,8 +257,8 @@ Common problems:
 
 | Harness | Behavior |
 |---|---|
-| **Claude Code** | Automatic `Stop` checkpoint at ~85%, `PreCompact` coverage check before every compaction, manual `/checkpoint` still available. |
-| **OpenCode** | Automatic `compaction` hook + `/checkpoint`. Checkpoints live under `~/.local/state/opencode/memory/<project-id>/<session-id>/`. |
+| **Claude Code** | Automatic `Stop` checkpoint at ~85%, `PreCompact` coverage check before every compaction, and `SessionStart` recovery-context injection after compaction. Manual `/checkpoint` still available. |
+| **OpenCode** | Automatic `compaction` hook + `/checkpoint`, plus a `checkpoint-memory` session instruction entry that injects the recovery manifest. Checkpoints live under `~/.local/state/opencode/memory/<project-id>/<session-id>/`. |
 | **Codex** | Manual `/prompts:checkpoint`, plus a `PreCompact` guard in `~/.codex/hooks.json`. Codex does not auto-generate. |
 
 Install all detected harnesses (from the cloned repo directory):
@@ -306,6 +315,7 @@ The tests cover installation, idempotent hook merging, uninstall, the 85% thresh
 - Redaction covers common token shapes, but it is best-effort. Review a checkpoint before sharing it.
 - Checkpoints accumulate. There is no automatic pruning; delete old files yourself if disk use matters.
 - Subagents are not separately checkpointed. The main checkpoint's Subagent Registry preserves their exact IDs, tasks, statuses, and results; each subagent transcript remains on disk and can be resumed by ID. Per-subagent checkpoints would multiply cost and are not enabled by default.
+- The post-compaction injection carries the recovery manifest, not the full checkpoint, and is capped at 10,000 characters for Claude and 8,000 for OpenCode. The full file remains at the injected path and is read for details. Hooks can inject context; they cannot force a specific tool call.
 - The guard checks the newest checkpoint in a per-harness directory. Claude checkpoint matching uses the session ID in the snapshot banner; legacy files without a banner can satisfy any session.
 - Claude Code hooks must be reviewed/trusted. Codex requires `/hooks` approval. Claude Code may prompt on first run.
 - The Node installer and the Claude hook are tested on Windows 11. The same Node path should work on macOS/Linux, but those platforms have not been tested here.

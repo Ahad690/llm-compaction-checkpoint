@@ -51,11 +51,15 @@ test("installs all three adapters and merges each hook once", () => {
 
   const claudePrecompact = hookGroups(join(home, ".claude", "settings.json"), "PreCompact")
   const claudeStop = hookGroups(join(home, ".claude", "settings.json"), "Stop")
+  const claudeSessionStart = hookGroups(join(home, ".claude", "settings.json"), "SessionStart")
   assert.equal(claudePrecompact.length, 1)
   assert.equal(claudeStop.length, 1)
+  assert.equal(claudeSessionStart.length, 1)
   assert.equal(claudePrecompact[0].hooks[0].timeout, 900)
   assert.match(claudePrecompact[0].hooks[0].command, /claude-checkpoint\.mjs" precompact/)
   assert.match(claudeStop[0].hooks[0].command, /claude-checkpoint\.mjs" stop/)
+  assert.equal(claudeSessionStart[0].matcher, "compact")
+  assert.match(claudeSessionStart[0].hooks[0].command, /claude-checkpoint\.mjs" session-start/)
   assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 1)
 
   const memory = readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8")
@@ -65,6 +69,7 @@ test("installs all three adapters and merges each hook once", () => {
   run(home)
   assert.equal(hookGroups(join(home, ".claude", "settings.json"), "PreCompact").length, 1)
   assert.equal(hookGroups(join(home, ".claude", "settings.json"), "Stop").length, 1)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json"), "SessionStart").length, 1)
   assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 1)
 })
 
@@ -78,6 +83,7 @@ test("uninstall removes its own hooks, commands and markers", () => {
   assert.equal(existsSync(join(home, ".checkpoint-memory", "claude-checkpoint.mjs")), false)
   assert.equal(hookGroups(join(home, ".claude", "settings.json"), "PreCompact").length, 0)
   assert.equal(hookGroups(join(home, ".claude", "settings.json"), "Stop").length, 0)
+  assert.equal(hookGroups(join(home, ".claude", "settings.json"), "SessionStart").length, 0)
   assert.equal(hookGroups(join(home, ".codex", "hooks.json"), "PreCompact").length, 0)
   assert.equal(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8").includes("checkpoint-memory:begin"), false)
   assert.equal(readFileSync(join(home, ".codex", "AGENTS.md"), "utf8").includes("checkpoint-memory:begin"), false)
