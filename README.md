@@ -59,7 +59,7 @@ You do **not** need to run `/checkpoint` yourself. At about 85% of the effective
 A hook cannot force a specific tool call, but it can put the checkpoint’s recovery manifest directly into the new context:
 
 - **Claude Code:** a `SessionStart` hook with matcher `compact` fires after compaction and injects `hookSpecificOutput.additionalContext` at the start of the new context. The block contains the `checkpoint.md` path and the checkpoint’s **Post-Compaction Recovery Manifest**.
-- **OpenCode:** after each checkpoint, the plugin writes a session instruction entry keyed `checkpoint-memory`. OpenCode renders it as a `<context key="checkpoint-memory">` block in the session instructions, so the next and later requests see it automatically.
+- **OpenCode:** after compaction completes, the plugin writes a session instruction entry keyed `checkpoint-memory` and injects the block into that first post-compaction request. OpenCode renders the entry as a `<context key="checkpoint-memory">` block in the session instructions, so later requests also see it. The entry is not updated during the compaction hook, so the main agent does not read the new checkpoint before compaction.
 
 This is the closest practical equivalent to Claude Code automatically reading `CLAUDE.md`: the key recovery state is already in context, and the full checkpoint file is one `Read` away. The injected block is capped (10,000 chars for Claude, 8,000 for OpenCode), so it carries the recovery manifest rather than re-sending a 50 KB checkpoint on every request.
 

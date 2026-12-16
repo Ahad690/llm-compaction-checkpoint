@@ -24,6 +24,30 @@ function unwrap(value: any): any[] {
   return Array.isArray(value?.data) ? value.data : []
 }
 
+function compactionMessageId(messages: any): string {
+  if (!Array.isArray(messages)) return ""
+  for (const message of messages) {
+    const info = message?.info ?? message
+    const type = info?.type ?? info?.role ?? message?.type ?? message?.role
+    if (type === "compaction" || type === "compaction_summary") {
+      return String(info?.id ?? message?.id ?? "compaction")
+    }
+  }
+  return ""
+}
+
+async function putRecoveryInstruction(ctx: any, dir: string, sessionID: string, block: string): Promise<void> {
+  try {
+    await ctx.session.instructions.entry.put({
+      sessionID,
+      key: "checkpoint-memory",
+      value: block,
+    })
+  } catch (error) {
+    await logFailure(dir, error)
+  }
+}
+
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   try {
@@ -70,7 +94,7 @@ async function listSubagents(ctx: any, sessionID: string): Promise<any[]> {
 async function writeSessionCheckpoint(
   ctx: any,
   input: { sessionID: string; model: unknown; messages: readonly unknown[]; protocol: string },
-): Promise<{ dir: string; path: string; checkpoint: string; registry: string; messageCount: number; generatedAt: string }> {
+): Promise<{ dir: string; path: string; latestPath: string; checkpoint: string; registry: string; messageCount: number; generatedAt: string }> {
   const info = await ctx.session.get({ sessionID: input.sessionID }).catch(() => undefined)
   const dir = checkpointDir(projectID(info, ctx), input.sessionID)
   const directory = info?.directory ?? ctx.location?.directory ?? ""
@@ -131,17 +155,8 @@ async function writeSessionCheckpoint(
     updatedAt: generatedAt,
   })
 
-  try {
-    await ctx.session.instructions.entry.put({
-      sessionID: input.sessionID,
-      key: "checkpoint-memory",
-      value: buildRecoveryBlock(latestPath || checkpointPath, checkpoint),
-    })
-  } catch (error) {
-    await logFailure(dir, error)
-  }
-
-  return { dir, path: checkpointPath, checkpoint, registry, messageCount, generatedAt }
+  const finalLatestPath = latestPath || checkpointPath
+  return { dir, path: checkpointPath, latestPath: finalLatestPath, checkpoint, registry, messageCount, generatedAt }
 }
 
 export default {
@@ -156,6 +171,24 @@ export default {
       await logFailure(join(memoryRoot(), "_logs"), error)
       return
     }
+
+    const pendingRecovery = new Map<string, { dir: string; block: string; previousCompactionId: string }>()
+    const lastCompactionId = new Map<string, string>()
+
+    await ctx.session.hook("context", async (event: any) => {
+      try {
+        const currentId = compactionMessageId(event.messages)
+        if (currentId) lastCompactionId.set(event.sessionID, currentId)
+        const pending = pendingRecovery.get(event.sessionID)
+        if (!pending) return
+        if (!currentId || currentId === pending.previousCompactionId) return
+        pendingRecovery.delete(event.sessionID)
+        event.system.push({ type: "text", text: pending.block })
+        await putRecoveryInstruction(ctx, pending.dir, event.sessionID, pending.block)
+      } catch (error) {
+        await logFailure(join(memoryRoot(), "_logs"), error)
+      }
+    })
 
     await ctx.command.transform((editor: any) => {
       editor.add({
@@ -173,6 +206,12 @@ export default {
               protocol,
             })
             dir = result.dir
+            await putRecoveryInstruction(
+              ctx,
+              result.dir,
+              sessionID,
+              buildRecoveryBlock(result.latestPath, result.checkpoint),
+            )
             await ctx.session
               .synthetic({
                 sessionID,
@@ -193,6 +232,17 @@ export default {
     await ctx.session.hook("compaction", async (event: any) => {
       let dir = join(memoryRoot(), "_logs")
       try {
+        let previousCompactionId = lastCompactionId.get(event.sessionID)
+        if (previousCompactionId === undefined) {
+          try {
+            const active = await ctx.session.context({ sessionID: event.sessionID })
+            previousCompactionId = compactionMessageId(unwrap(active))
+            lastCompactionId.set(event.sessionID, previousCompactionId)
+          } catch {
+            previousCompactionId = ""
+          }
+        }
+
         const result = await writeSessionCheckpoint(ctx, {
           sessionID: event.sessionID,
           model: event.model,
@@ -200,6 +250,11 @@ export default {
           protocol,
         })
         dir = result.dir
+        pendingRecovery.set(event.sessionID, {
+          dir: result.dir,
+          block: buildRecoveryBlock(result.latestPath, result.checkpoint),
+          previousCompactionId,
+        })
 
         // If our summary fails, the native summary still learns where the file is.
         event.system.push({
